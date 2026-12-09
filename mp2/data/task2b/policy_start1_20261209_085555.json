@@ -1,0 +1,9 @@
+{
+ "tag": "start1",
+ "variant": "base",
+ "fake": false,
+ "result": "interrupted",
+ "actions": 0,
+ "duration_s": 0,
+ "steps": []
+}

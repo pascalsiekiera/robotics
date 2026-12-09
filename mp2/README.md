@@ -77,7 +77,8 @@ mp2/
 │   ├── plot_rrt.py           1b: summary table + figures of the RRT plans
 │   ├── waypoint_nav.py       2a: visits the waypoints with NavigateToPose
 │   ├── qlearning_grid.py     2b: grid world from the map, Q-learning, progress + policy figures
-│   └── q_policy_robot.py     2b: executes the learned policy on the real robot (/cmd_vel)
+│   ├── q_policy_robot.py     2b: executes the learned policy on the real robot (/cmd_vel)
+│   └── plot_q_runs.py        2b: figure + table of the robot runs from the rosbags
 ├── rrt_planner/              Task 1b: RRT global planner plugin, linked into ~/ros2_ws/src
 ├── setup/install_humble.sh   one-time setup of the Humble environment
 ├── jazzy/                    Jazzy versions of nav2_params.yaml, sim.launch.py, mp2.rviz (archived)
@@ -393,9 +394,21 @@ python3 mp2/scripts/q_policy_robot.py --tag start1
 ```
 
 `q_policy_robot.py` turns to the nearest compass heading, then executes argmax_a Q(s, a) step by
-step (forward: P-controller to the next cell centre on TF map -> base_footprint; turns: 90 deg).
-It stops at the goal cell, after 50 actions, or when the laser sees an obstacle closer than 0.25 m
-in front. RViz shows the grid, the goal/marker cells and the route the policy predicts (`/waypoints`).
+step. Every motion is "move, stop, measure" (rotate 0.3 rad/s / drive 0.12 m/s for the time the
+measured error needs, stop, wait 2 s, measure again; tolerance 0.06 rad / 0.25 m): in the lab the
+robot reacted to /cmd_vel only 1-1.5 s late (Wi-Fi), a continuous P-controller swung back and forth.
+It stops at the goal cell, after 50 actions, or when at least 3 laser beams in front measure less
+than 0.35 m. RViz shows the grid, the goal/marker cells and the route the policy predicts (`/waypoints`).
+Test without robot: `--fake --fake-delay 1.5`.
+
+Figure of the runs (Humble, from the bags):
+
+```bash
+python3 mp2/scripts/plot_q_runs.py ~/mp2_bags/q_start1c:mp2/data/task2b/policy_start1_20261209_091745.json:start1 \
+    ~/mp2_bags/q_start2c:mp2/data/task2b/policy_start2_20261209_093223.json:start2 \
+    ~/mp2_bags/q_start3:mp2/data/task2b/policy_start3_20261209_093641.json:start3
+# -> mp2/figures/task2b_robot_runs.png + table (actions, minimum, time, deviation)
+```
 
 Start poses (`robot_starts` in the config, drawn in `figures/task2b_grid.png`): cell (4,2) =
 waypoint 3 with the marker, facing north; cell (3,3), facing west; cell (3,0), facing north.

@@ -1,0 +1,88 @@
+{
+ "tag": "start1",
+ "variant": "base",
+ "fake": false,
+ "result": "timeout",
+ "actions": 2,
+ "duration_s": 34.5,
+ "steps": [
+  {
+   "step": 1,
+   "t_start": 1796806594.7952507,
+   "t_end": 1796806598.3440633,
+   "state": [
+    4,
+    2,
+    1
+   ],
+   "q": [
+    26.77,
+    48.46,
+    36.81,
+    42.41
+   ],
+   "action": "left",
+   "reward": -1.0,
+   "model_next": [
+    4,
+    2,
+    2
+   ],
+   "measured_next": [
+    4,
+    2,
+    2
+   ],
+   "outcome": "ok",
+   "pose_before": [
+    5.106,
+    2.299,
+    1.554
+   ],
+   "pose_after": [
+    5.057,
+    2.152,
+    3.104
+   ]
+  },
+  {
+   "step": 2,
+   "t_start": 1796806598.421705,
+   "t_end": 1796806623.4635355,
+   "state": [
+    4,
+    2,
+    2
+   ],
+   "q": [
+    54.95,
+    42.41,
+    42.48,
+    48.39
+   ],
+   "action": "forward",
+   "reward": -1.0,
+   "model_next": [
+    3,
+    2,
+    2
+   ],
+   "measured_next": [
+    3,
+    2,
+    2
+   ],
+   "outcome": "timeout",
+   "pose_before": [
+    5.057,
+    2.152,
+    3.104
+   ],
+   "pose_after": [
+    4.379,
+    2.19,
+    -2.987
+   ]
+  }
+ ]
+}

@@ -4,17 +4,24 @@
 The Q-table comes from qlearning_grid.py (data/task2b/q_<variant>.npz), the grid from
 config/qlearning.yaml. In every step the program determines the state (grid cell and heading) from
 the robot pose, chooses the greedy action argmax_a Q(s, a) and executes it with /cmd_vel:
-    forward     drive straight to the centre of the next cell (P-controller on the pose: turn
-                towards the centre, drive when the heading error is small, stop within 0.08 m)
+    forward     drive straight to the centre of the next cell
     left/right  rotate on the spot to the next compass heading (90 deg)
     stay        wait 1 s
+Motions are "move, stop, measure": the error is measured while the robot stands, the robot then
+rotates (0.3 rad/s) or drives (0.12 m/s) for the time this error needs, stops, waits 2 s until the
+pose has settled, and measures again (until within 0.06 rad / 0.25 m, at most 4 corrections;
+with 0.10 m the robot turned on the spot for corrections of a few cm).
+Reason: in the lab (robot 15, Wi-Fi) the robot reacted to /cmd_vel only 1-1.5 s after it was
+sent; a continuous P-controller then overshot by up to 1 rad and swung back and forth (first
+version, 2026-12-09). A forward first turns towards the target centre, then drives.
 until the robot is in the goal cell (waypoint 4) or after --max-steps actions.
 Pose: TF map -> base_footprint (AMCL map -> odom plus odometry, updated continuously; the
 /amcl_pose topic alone is only updated every 0.1 m / 0.1 rad). The heading of the state is the yaw
 rounded to the nearest compass direction; before the first action the robot turns to it (not
 counted as an action).
-Safety: forward stops and the run ends if the laser sees something closer than 0.25 m in front
-(+-25 deg); the policy only knows the map.
+Safety: forward stops and the run ends if the laser sees something closer than 0.35 m in front
+(+-25 deg, at least 3 beams); the policy only knows the map. With 1-1.5 s delay the robot still drives ~0.15 m
+after the stop.
 
 RViz (config/mp2.rviz): topic /waypoints shows the grid, blocked/unreachable cells (grey), the
 goal cell (green), the marker cell (orange) and the route the greedy policy predicts from the
@@ -28,7 +35,8 @@ program (the grid appears in RViz), place the robot anywhere in the start cell (
 task2b_grid.png), set "2D Pose Estimate" in RViz, check that the robot is in the start cell, then
 press Enter. The exact position in the cell does not matter: the first forward drives to a cell
 centre.
---fake: no robot; the pose is integrated from the commanded velocities (test of the program).
+--fake: no robot; the pose is integrated from the commanded velocities (test of the program),
+--fake-delay s applies them s seconds late (as the Wi-Fi delay in the lab).
 
 Example:
     python3 q_policy_robot.py --tag start1
@@ -58,10 +66,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from qlearning_grid import ACTIONS, GridWorld, HEADINGS, MP2  # noqa: E402
 
-V_MAX, W_MAX = 0.15, 0.6        # [m/s], [rad/s] (TurtleBot3 Waffle Pi: 0.26, 1.82)
-POS_TOL, YAW_TOL = 0.08, 0.05   # [m], [rad]
-STOP_DIST = 0.25                # laser stop [m]
-ACTION_TIMEOUT = 25.0           # [s]
+V, W = 0.12, 0.3                # driving / rotating speed [m/s], [rad/s] (Waffle Pi max: 0.26, 1.82)
+POS_TOL, YAW_TOL = 0.25, 0.06   # [m], [rad]; the state only needs the cell (1.58 m)
+SETTLE = 2.0                    # wait after every motion until the pose is current [s]
+CORRECTIONS = 4                 # motions per rotation / drive at most
+STOP_DIST = 0.35                # laser stop [m]
 
 
 def wrap(a):
@@ -76,11 +85,13 @@ class PolicyRunner(Node):
         self.q = np.load(os.path.join(args.out, f'q_{args.variant}.npz'))['q']
         self.fake = args.fake
         self.fake_pose = list(args.fake_start)
+        self.fake_delay = args.fake_delay
+        self.fake_cmds = []             # (time, v, w) commanded, applied after fake_delay
         self.cmd = (0.0, 0.0)
         self.front = math.inf
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.marker_pub = self.create_publisher(MarkerArray, 'waypoints', 10)
+        self.marker_pub = self.create_publisher(MarkerArray, 'waypoints', latched)
         self.path_pub = self.create_publisher(Path, 'mp2/driven_estimated', latched)
         self.path = Path()
         self.path.header.frame_id = 'map'
@@ -94,10 +105,12 @@ class PolicyRunner(Node):
 
     # ---------- sensing ----------
     def on_scan(self, msg):
-        front = [r for k, r in enumerate(msg.ranges)
-                 if abs(wrap(msg.angle_min + k * msg.angle_increment)) < math.radians(25)
-                 and msg.range_min < r < msg.range_max]
-        self.front = min(front, default=math.inf)
+        # third smallest range: the LDS-01 gives single spurious readings near range_min (0.13 m in
+        # the lab, 2026-12-09), which stopped a run
+        front = sorted(r for k, r in enumerate(msg.ranges)
+                       if abs(wrap(msg.angle_min + k * msg.angle_increment)) < math.radians(25)
+                       and msg.range_min < r < msg.range_max)
+        self.front = front[2] if len(front) > 2 else math.inf
 
     def pose(self):
         if self.fake:
@@ -115,6 +128,8 @@ class PolicyRunner(Node):
         dt, self.last = now - self.last, now
         if self.fake:
             x, y, yaw = self.fake_pose
+            while self.fake_cmds and self.fake_cmds[0][0] <= now - self.fake_delay:
+                self.cmd = self.fake_cmds.pop(0)[1:]
             v, w = self.cmd
             self.fake_pose = [x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, wrap(yaw + w * dt)]
         p = self.pose()
@@ -131,7 +146,8 @@ class PolicyRunner(Node):
 
     # ---------- acting ----------
     def send(self, v, w):
-        self.cmd = (v, w)
+        if self.fake:
+            self.fake_cmds.append((time.monotonic(), v, w))
         t = Twist()
         t.linear.x, t.angular.z = float(v), float(w)
         self.cmd_pub.publish(t)
@@ -141,36 +157,40 @@ class PolicyRunner(Node):
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.05)
 
-    def rotate_to(self, yaw_goal):
-        end = time.monotonic() + ACTION_TIMEOUT
+    def move(self, v, w, duration):
+        """Constant velocity for duration, then stop and wait until the pose has settled.
+        Returns 'laser stop' if an obstacle appears in front while driving, else 'ok'."""
+        end = time.monotonic() + duration
+        result = 'ok'
         while time.monotonic() < end:
+            if v > 0 and not self.fake and self.front < STOP_DIST:
+                result = 'laser stop'
+                break
+            self.send(v, w)
             rclpy.spin_once(self, timeout_sec=0.05)
-            err = wrap(yaw_goal - self.pose()[2])
-            if abs(err) < YAW_TOL:
-                self.send(0, 0)
-                return 'ok'
-            self.send(0, max(-W_MAX, min(W_MAX, 1.5 * err)))
         self.send(0, 0)
-        return 'timeout'
+        self.wait(SETTLE)
+        return result
+
+    def rotate_to(self, yaw_goal, tol=YAW_TOL):
+        for _ in range(CORRECTIONS):
+            err = wrap(yaw_goal - self.pose()[2])
+            if abs(err) < tol:
+                return 'ok'
+            self.move(0.0, math.copysign(W, err), abs(err) / W)
+        return 'ok' if abs(wrap(yaw_goal - self.pose()[2])) < 2 * tol else 'not reached'
 
     def drive_to(self, goal):
-        end = time.monotonic() + ACTION_TIMEOUT
-        while time.monotonic() < end:
-            rclpy.spin_once(self, timeout_sec=0.05)
-            x, y, yaw = self.pose()
-            dx, dy = goal[0] - x, goal[1] - y
-            dist = math.hypot(dx, dy)
+        for _ in range(CORRECTIONS):
+            x, y, _ = self.pose()
+            dist = math.hypot(goal[0] - x, goal[1] - y)
             if dist < POS_TOL:
-                self.send(0, 0)
                 return 'ok'
-            if not self.fake and self.front < STOP_DIST:
-                self.send(0, 0)
+            self.rotate_to(math.atan2(goal[1] - y, goal[0] - x), tol=0.1)
+            if self.move(V, 0.0, dist / V) == 'laser stop':
                 return 'laser stop'
-            err = wrap(math.atan2(dy, dx) - yaw)
-            v = min(V_MAX, 0.5 * dist) if abs(err) < 0.3 else 0.0
-            self.send(v, max(-W_MAX, min(W_MAX, 1.5 * err)))
-        self.send(0, 0)
-        return 'timeout'
+        x, y, _ = self.pose()
+        return 'ok' if math.hypot(goal[0] - x, goal[1] - y) < 2 * POS_TOL else 'not reached'
 
     # ---------- state ----------
     def state(self):
@@ -269,11 +289,10 @@ class PolicyRunner(Node):
             log.append(entry)
             self.get_logger().info(f'{k:2d} state {s} {ACTIONS[a]:7s} -> measured {measured}'
                                    f' (model {s_model}) {outcome}')
-            if outcome != 'ok':
-                if outcome != 'blocked (no move)':
-                    result = outcome
-                    break
-            elif s_next[:2] != s_model[:2]:
+            if outcome == 'laser stop':
+                result = outcome
+                break
+            if s_next[:2] != s_model[:2]:
                 self.get_logger().warn(f'measured cell {s_next[:2]} differs from model {s_model[:2]}')
             if s_next[:2] not in self.world.reachable:
                 result = 'left reachable cells'
@@ -296,6 +315,7 @@ def main():
     p.add_argument('--max-steps', type=int, default=50)
     p.add_argument('--no-prompt', action='store_true')
     p.add_argument('--fake', action='store_true', help='no robot: integrate the commanded velocities')
+    p.add_argument('--fake-delay', type=float, default=0.0, help='[s] fake: delay of the commands')
     p.add_argument('--fake-start', type=float, nargs=3, default=[5.2, 3.0, 1.57], metavar=('X', 'Y', 'YAW'))
     args = p.parse_args()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)

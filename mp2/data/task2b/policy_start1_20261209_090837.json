@@ -1,0 +1,166 @@
+{
+ "tag": "start1",
+ "variant": "base",
+ "fake": false,
+ "result": "laser stop",
+ "actions": 4,
+ "duration_s": 99.5,
+ "steps": [
+  {
+   "step": 1,
+   "t_start": 1796807226.1823616,
+   "t_end": 1796807235.730329,
+   "state": [
+    4,
+    2,
+    1
+   ],
+   "q": [
+    26.77,
+    48.46,
+    36.81,
+    42.41
+   ],
+   "action": "left",
+   "reward": -1.0,
+   "model_next": [
+    4,
+    2,
+    2
+   ],
+   "measured_next": [
+    4,
+    2,
+    2
+   ],
+   "outcome": "ok",
+   "pose_before": [
+    5.073,
+    2.297,
+    1.576
+   ],
+   "pose_after": [
+    5.11,
+    2.305,
+    3.14
+   ]
+  },
+  {
+   "step": 2,
+   "t_start": 1796807235.7863626,
+   "t_end": 1796807259.4368896,
+   "state": [
+    4,
+    2,
+    2
+   ],
+   "q": [
+    54.95,
+    42.41,
+    42.48,
+    48.39
+   ],
+   "action": "forward",
+   "reward": -1.0,
+   "model_next": [
+    3,
+    2,
+    2
+   ],
+   "measured_next": [
+    3,
+    2,
+    1
+   ],
+   "outcome": "ok",
+   "pose_before": [
+    5.11,
+    2.305,
+    3.14
+   ],
+   "pose_after": [
+    3.719,
+    2.401,
+    1.785
+   ]
+  },
+  {
+   "step": 3,
+   "t_start": 1796807259.494193,
+   "t_end": 1796807273.6500964,
+   "state": [
+    3,
+    2,
+    2
+   ],
+   "q": [
+    45.95,
+    62.17,
+    48.45,
+    54.95
+   ],
+   "action": "left",
+   "reward": -1.0,
+   "model_next": [
+    3,
+    2,
+    3
+   ],
+   "measured_next": [
+    3,
+    2,
+    3
+   ],
+   "outcome": "ok",
+   "pose_before": [
+    3.719,
+    2.401,
+    1.785
+   ],
+   "pose_after": [
+    3.736,
+    2.491,
+    -1.578
+   ]
+  },
+  {
+   "step": 4,
+   "t_start": 1796807273.7088103,
+   "t_end": 1796807316.9039507,
+   "state": [
+    3,
+    2,
+    3
+   ],
+   "q": [
+    70.19,
+    54.95,
+    54.95,
+    62.17
+   ],
+   "action": "forward",
+   "reward": -1.0,
+   "model_next": [
+    3,
+    1,
+    3
+   ],
+   "measured_next": [
+    3,
+    1,
+    2
+   ],
+   "outcome": "laser stop",
+   "pose_before": [
+    3.736,
+    2.491,
+    -1.578
+   ],
+   "pose_after": [
+    3.602,
+    0.977,
+    2.73
+   ]
+  }
+ ]
+}
