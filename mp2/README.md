@@ -57,10 +57,13 @@ mp2/
 │   ├── nav2_params.yaml      Nav2 parameters (Humble structure, TB3 waffle_pi values, changes marked "MP2")
 │   ├── teb_controller.yaml   TEB controller, replaces DWB with sim.launch.py controller:=teb
 │   ├── mp2.rviz              RViz config (copy of tb3_navigation2.rviz + driven paths)
-│   └── test_pairs.yaml       start/goal pairs P1-P3 in turtlebot3_world
+│   ├── test_pairs.yaml       start/goal pairs P1-P3 in turtlebot3_world
+│   ├── waypoints_lsdc3.yaml  Task 2a: the four waypoints in the LSDC3 lab
+│   └── qlearning.yaml        Task 2b: grid, rewards, Q-learning parameters and variants
 ├── launch/
 │   ├── sim.launch.py             Gazebo Classic + Nav2 (+ ground truth), headless by default, controller:=dwb|teb
-│   └── planning_only.launch.py   map_server + planner_server only (no Gazebo), for the planner comparison
+│   ├── planning_only.launch.py   map_server + planner_server only (no Gazebo), for the planner comparison
+│   └── lab.launch.py             Task 2: Nav2 (or with nav2:=false only map_server + AMCL) for the real robot
 ├── scripts/
 │   ├── metrics.py            path length, minimum clearance, deviation (shared by all tasks)
 │   ├── plan_compare.py       part 1: requests paths for all pairs/planners, saves paths + metrics
@@ -71,12 +74,16 @@ mp2/
 │   ├── drive_compare.py      part 2: drives all pairs, records planned/estimated/true path
 │   ├── plot_drives.py        part 2: summary table + figure of the driven paths
 │   ├── run_rrt_experiments.sh  1b: RRT baseline + one variant per parameter (no Gazebo)
-│   └── plot_rrt.py           1b: summary table + figures of the RRT plans
+│   ├── plot_rrt.py           1b: summary table + figures of the RRT plans
+│   ├── waypoint_nav.py       2a: visits the waypoints with NavigateToPose
+│   ├── qlearning_grid.py     2b: grid world from the map, Q-learning, progress + policy figures
+│   └── q_policy_robot.py     2b: executes the learned policy on the real robot (/cmd_vel)
 ├── rrt_planner/              Task 1b: RRT global planner plugin, linked into ~/ros2_ws/src
 ├── setup/install_humble.sh   one-time setup of the Humble environment
 ├── jazzy/                    Jazzy versions of nav2_params.yaml, sim.launch.py, mp2.rviz (archived)
 ├── data/task1a/              results (plans_<tag>.json / .csv), launch logs of the sweep
 ├── data/task1b/              RRT results (plans_rrt_<tag>.json / .csv), launch logs
+├── data/task2b/              Q-tables (q_<variant>.npz), robot run logs (policy_<tag>_*.json)
 ├── data/task1a_jazzy/        the same under Jazzy (archived)
 ├── figures/                  generated figures
 ├── videos/                   RViz recordings (task1a_*.mp4; videos/jazzy/: archived Jazzy videos)
@@ -344,6 +351,57 @@ plans per run is reported. With `rrt_cost_threshold:=128` no measured run needed
 Additional metrics for RRT (from `/rrt/stats`): success rate, iterations and tree nodes per plan.
 With the fixed seed the runs are reproducible: the same configuration started fresh with the same
 request order gives the same paths. Dijkstra reference: `data/task1a/plans_baseline.json`.
+
+## Task 2b
+
+Q-learning in a grid world built from the map of Mini-Project 1, then the learned policy on the
+real robot (no global planner).
+
+- **Grid world** (`config/qlearning.yaml`): 5 x 5 cells of 1.58 m, state = cell + heading
+  (E/N/W/S), actions forward / turn left / turn right / stay. Goal: the cell of waypoint 4. The
+  grid origin is shifted so that the centre of the goal cell is free (otherwise it lies in the
+  table). A cell is blocked if an occupied map cell is within 0.25 m of its centre; forward is
+  only possible if the segment between both centres keeps 0.20 m. 18 of 25 cells are reachable (one free cell, the niche at the bottom right, is not).
+- **Rewards**: goal +100 (end), every action -1, forward into a blocked cell -10 (no move),
+  at most 50 actions per episode.
+- **Variants** (2000 episodes, 5 seeds each, random start cell and heading):
+  `base` alpha 0.1, gamma 0.9, epsilon 1.0 -> 0.05; `gamma0.5`; `eps0.1` (constant epsilon 0.1).
+- **Marker**: a paper marker in the cell of waypoint 3; one robot run starts there. It does not
+  affect learning (our interpretation of the assignment).
+
+### Training (no ROS, ~15 s)
+
+```bash
+python3 mp2/scripts/qlearning_grid.py
+# -> mp2/data/task2b/q_<variant>.npz, mp2/figures/task2b_progress.png, task2b_policy_<variant>.png
+```
+
+Result: with all variants the greedy policy reaches the goal from all 68 start states; `base` and
+`gamma0.5` with the minimum number of actions (from episode ~210 / ~300), `eps0.1` in 95 % of the
+states.
+
+### Robot (lab)
+
+```bash
+# robot (ssh): drivers as in Task 2a
+# laptop terminal 1: map + AMCL + RViz, no Nav2 planner/controller
+ros2 launch mp2/launch/lab.launch.py nav2:=false
+# laptop terminal 2: rosbag (as in Task 2a)
+# laptop terminal 3: place the robot, "2D Pose Estimate" in RViz, then
+python3 mp2/scripts/q_policy_robot.py --tag start1
+# test without robot: --fake --fake-start x y yaw
+```
+
+`q_policy_robot.py` turns to the nearest compass heading, then executes argmax_a Q(s, a) step by
+step (forward: P-controller to the next cell centre on TF map -> base_footprint; turns: 90 deg).
+It stops at the goal cell, after 50 actions, or when the laser sees an obstacle closer than 0.25 m
+in front. RViz shows the grid, the goal/marker cells and the route the policy predicts (`/waypoints`).
+
+Start poses (`robot_starts` in the config, drawn in `figures/task2b_grid.png`): cell (4,2) =
+waypoint 3 with the marker, facing north; cell (3,3), facing west; cell (3,0), facing north.
+Placing: start `q_policy_robot.py` first (the grid appears in RViz), put the robot anywhere in the
+start cell, set "2D Pose Estimate", check in RViz that the robot is in the start cell, press Enter.
+The exact position in the cell does not matter: the first forward drives to a cell centre.
 
 ## Pitfalls
 

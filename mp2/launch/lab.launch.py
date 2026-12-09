@@ -23,9 +23,13 @@ The RRT always runs with rrt.allow_unknown true (the map has unknown speckles in
 NavFn plans through them as well), also with planner:=dijkstra: waypoint_nav.py --planners can
 switch to RRT per goal (behavior tree in the NavigateToPose goal) without restarting Nav2.
 
+Task 2b (nav2:=false): only map_server, AMCL and RViz (nav2_bringup localization_launch.py), no
+planner or controller; scripts/q_policy_robot.py drives with /cmd_vel itself.
+
 Run (laptop, ROS_DOMAIN_ID = robot id):
     ros2 launch mp2/launch/lab.launch.py
     ros2 launch mp2/launch/lab.launch.py planner:=rrt
+    ros2 launch mp2/launch/lab.launch.py nav2:=false
 """
 import os
 import tempfile
@@ -81,6 +85,12 @@ def nav2(context):
     tmp = tempfile.NamedTemporaryFile('w', suffix=f'_nav2_lab_{planner}.yaml', delete=False)
     yaml.safe_dump(params, tmp)
     tmp.close()
+    if LaunchConfiguration('nav2').perform(context) == 'false':
+        print(f'[lab] Task 2b: map_server + AMCL only, map {map_file}, params {tmp.name}')
+        return [IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(NAV2_BRINGUP, 'launch', 'localization_launch.py')),
+            launch_arguments={'map': map_file, 'use_sim_time': 'false',
+                              'params_file': tmp.name}.items())]
     print(f'[lab] planner {planner}'
           + f' (RRT: allow unknown {allow_unknown})'
           + f', xy goal tolerance {xy_tolerance} m, transform tolerance {tf_tolerance} s'
@@ -101,6 +111,8 @@ def generate_launch_description():
                               description='goal checker [m] (Task 1: 0.25)'),
         DeclareLaunchArgument('transform_tolerance', default_value='1.0',
                               description='[s] all Nav2 nodes (Task 1: 0.5 / costmap default 0.3)'),
+        DeclareLaunchArgument('nav2', default_value='true',
+                              description='false: map_server + AMCL only (Task 2b)'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('params_file',
                               default_value=os.path.join(MP2, 'config', 'nav2_params.yaml')),

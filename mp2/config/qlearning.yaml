@@ -1,0 +1,29 @@
+# Task 2b: grid world and Q-learning parameters (used by scripts/qlearning_grid.py for training
+# and by scripts/q_policy_robot.py on the real robot).
+# Grid: 5x5 square cells of 1.58 m over the LSDC3 room of mp1/maps/map_2a_merged.yaml (free space
+# about 7.9 m x 7.9 m). The origin is shifted so that the centre of the goal cell (the cell of
+# waypoint 4, (0.5, 1.4)) is free: with the room corner as origin it lies in the table.
+map: mp1/maps/map_2a_merged.yaml
+grid:
+  n: 5                          # cells per side
+  cell: 1.58                    # cell size [m]
+  origin: [-1.8, -1.55]         # map coordinates of the lower left grid corner [m]
+  clearance: 0.25               # a cell is blocked if an occupied map cell is closer than this to its centre [m]
+  path_clearance: 0.20          # forward is allowed only if the segment between both centres keeps this [m]
+goal: {name: '4', x: 0.5, y: 1.4}     # waypoint 4: the goal is the cell containing it
+marker: {name: '3', x: 5.2, y: 3.0}   # waypoint 3: cell with the paper marker (not used for learning)
+rewards:
+  goal: 100.0                   # entering the goal cell, ends the episode
+  step: -1.0                    # every action (also stay and turns)
+  wall: -10.0                   # forward into a blocked cell or edge: the robot stays where it is
+max_steps: 50                   # per episode
+episodes: 2000
+seeds: 5                        # independent training runs per variant (curves: mean over seeds)
+variants:                       # alpha: learning rate, gamma: discount, epsilon: start -> end (linear decay)
+  base:      {alpha: 0.1, gamma: 0.9, epsilon: [1.0, 0.05]}
+  gamma0.5:  {alpha: 0.1, gamma: 0.5, epsilon: [1.0, 0.05]}
+  eps0.1:    {alpha: 0.1, gamma: 0.9, epsilon: [0.1, 0.1]}
+robot_starts:                   # start poses on the real robot: cell [i, j] (column, row from the bottom left) and heading
+  - {tag: start1, cell: [4, 2], heading: N}   # cell of waypoint 3 with the paper marker
+  - {tag: start2, cell: [3, 3], heading: W}
+  - {tag: start3, cell: [3, 0], heading: N}

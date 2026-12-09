@@ -1,0 +1,434 @@
+\documentclass[10pt,journal]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{cite}
+
+\graphicspath{{../figures/}}
+
+% open items, shown in red
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\markboth{REPORT OF MP2 - INTRODUCTION TO ROBOTICS - GROUP 6}{}
+
+\begin{document}
+
+\title{Introduction to Robotics\\MP2 - Group 6}
+\author{Maya Aul (ist1121339, mayaaul@gmail.com), Pascal Siekiera (ist1120605, pascal.siekiera@tecnico.ulisboa.pt)}
+\maketitle
+
+% ------------------------------------------------------------
+\section{Introduction}
+Mobile robots need to plan a path to a goal and to follow it. This project covers both on a TurtleBot3 Waffle Pi with the ROS 2 navigation stack Nav2 \cite{macenski2020marathon2,macenski2022ros2}. Task 1a compares two grid-based global planners, Dijkstra and A*, and two local controllers, DWB and TEB, in simulation. Task 1b adds a sampling-based global planner, RRT \cite{lavalle1998rrt}, as a Nav2 plugin and compares it with the default planner. Task 2a drives the robot through four waypoints in the lab with both planners. Task 2b learns a navigation policy with Q-learning \cite{watkins1992qlearning}.
+
+All results come from ROS 2 Humble (Ubuntu 22.04, Gazebo Classic 11, Nav2 1.1.20). TEB only exists as a ROS 2 port up to Humble, DWB and TEB must run in the same environment, and the lab robot runs Humble.
+
+Four metrics are used throughout:
+\begin{itemize}
+  \item \emph{Path length} of the planned path [m].
+  \item \emph{Planning time} reported by the planner server [ms].
+  \item \emph{Minimum clearance}: smallest distance from the path (robot centre) to an occupied cell of the static map [m].
+  \item \emph{Deviation}: distance of each estimated pose to the nearest point of the planned path that was active at that time [cm]. Where a ground truth exists (simulation), the deviation of the true path is reported as well.
+\end{itemize}
+Task 1b adds the success rate and the number of iterations of RRT. Smoothness and AMCL error are not used as metrics. The AMCL error is reported only to interpret the deviation.
+
+% ------------------------------------------------------------
+\section{Task 1a: Global Planning and Path Following}
+
+\subsection{Implementation}
+\emph{Simulation.} We use the ROBOTIS TurtleBot3 simulation with the Waffle Pi in \texttt{turtlebot3\_world}. The Waffle Pi is the robot of Task 2, and DWB is its default controller. Two changes to the robot model are made at launch time. The camera is removed, because rendering it overloaded the CPU under WSL2. A \texttt{gazebo\_ros\_p3d} plugin publishes the ground truth at 30\,Hz.
+
+\emph{Planners.} Both global planners are NavFn: Dijkstra (\texttt{use\_astar: false}) and A* (\texttt{use\_astar: true}) \cite{dijkstra1959,hart1968astar}. The costmap parameters are \texttt{robot\_radius} 0.15\,m, \texttt{inflation\_radius} 0.5\,m and \texttt{cost\_scaling\_factor} 5.0. The inflation cost is $c(d)=252\,e^{-\alpha(d-r_\text{robot})}$ for $r_\text{robot}<d\le r_\text{infl}$, with $\alpha$ the cost scaling factor, and 0 beyond $r_\text{infl}$.
+
+\emph{Plan once.} All quantitative runs use the behavior tree \texttt{navigate\_w\_recovery\_and\_replanning\_only\_if\_path\_becomes\_invalid}. The default tree replans at 1\,Hz. With the plan-once tree, each run has exactly one planned path, so length, clearance and deviation are well defined. Replanning still happens if the path becomes invalid or the controller fails.
+
+\emph{Controllers.} Dijkstra is driven with DWB \cite{fox1997dwa} and with TEB \cite{rosmann2017teb,tebros2}. The \texttt{yaw\_goal\_tolerance} is disabled (6.29\,rad). With the plan-once tree, a rotation at the goal left DWB with an empty plan and the goal was aborted. The \texttt{xy\_goal\_tolerance} stays at 0.25\,m, so start and end of a run differ from the pair coordinates by up to 0.25\,m. TEB keeps its default homotopy class planning. The ROS 2 port of TEB needed a one-line patch: it looked up the transform map to odom at the time stamp of the plan, so with plan-once every run longer than 10\,s failed.
+
+\emph{Localization check.} After the drive to the start, the AMCL pose is compared with the ground truth. If the error is above 0.10\,m or the start is not reached, the attempt is rejected, AMCL is reset to the ground truth and the robot drives to the start again (at most 3 attempts). The measured run itself is never corrected. We added this check because in an early run the robot got stuck at a pillar, AMCL ended up about 1\,m off, and the measured run started at the wrong place.
+
+\subsection{Experimental Setup and Evaluation}
+Three start-goal pairs are used in all of Task 1: P1 is short and straight between two pillar rows (1.1\,m), P2 runs along the left wall (3.2\,m), and P3 goes from the bottom left to the top right on a straight line through three pillars (4.5\,m). They cover an open lane, a wall with pillars, and obstacles on the direct line.
+
+\emph{Part 1 (planners).} The planners are compared without Gazebo, with only \texttt{map\_server}, \texttt{planner\_server} and a static transform. The global costmap has the static and the inflation layer. In the full simulation the costmap also contains the live laser scan placed with the AMCL pose, so the same request gave different paths. The sim clock runs at 10\,Hz in Gazebo Classic, so planning times show 0\,ms. We send 20 requests per pair and planner (the planners are deterministic, so repetitions only matter for the time). As a control, the same requests are sent in the full simulation.
+
+\emph{Costmap parameters.} The inflation radius (0.5, 0.4, 0.3, 0.2\,m) and the cost scaling factor (2, 5, 10) are varied one at a time from the baseline, with Dijkstra only and 10 requests each. A full factorial design would make the effects harder to explain.
+
+\emph{Part 2 (driving).} Dijkstra is driven with DWB and TEB, 3 repetitions of all pairs each. A* is not driven, because its paths are almost the same. We report the deviation of the estimated path (controller error) and of the true path (controller and localization error).
+
+\subsection{Results and Discussion}
+Table~\ref{tab:1a_plans} and Fig.~\ref{fig:plans} show the planner comparison. Both planners return the same path in all 20 requests. Their lengths and clearances are similar, and the planning time is 0.6--1\,ms for both. A* is not faster than Dijkstra here. \todo{explain why A* is not faster (small map? NavFn implementation? heuristic overhead?)} On P3, both planners go around the pillar field (6.4--6.5\,m instead of 4.5\,m). The gaps between the pillars are 0.8\,m wide, so every point in a gap is inside the inflation radius, and the outer ring is cheaper. In the control run in the full simulation, the paths agree within 2\,cm in length, except A* on P3, which takes the other way around the pillar field with almost the same length.
+
+\begin{table}[t]
+\centering
+\caption{Task 1a, part 1: NavFn planners, 20 requests per pair. Time: mean $\pm$ sd.}
+\label{tab:1a_plans}
+\footnotesize
+\begin{tabular}{llccc}
+\toprule
+Pair & Planner & Length [m] & Time [ms] & Clearance [m] \\
+\midrule
+P1 & Dijkstra & 1.112 & $0.61\pm0.20$ & 0.350 \\
+   & A*       & 1.112 & $0.64\pm0.23$ & 0.350 \\
+P2 & Dijkstra & 3.289 & $0.69\pm0.12$ & 0.320 \\
+   & A*       & 3.330 & $0.69\pm0.21$ & 0.320 \\
+P3 & Dijkstra & 6.402 & $0.93\pm0.33$ & 0.335 \\
+   & A*       & 6.501 & $0.95\pm0.18$ & 0.335 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{plans_baseline.png}
+\caption{Task 1a, part 1: planned paths of Dijkstra and A* for P1--P3 (circle: start, star: goal). The black cells are occupied.}
+\label{fig:plans}
+\end{figure*}
+
+The costmap sweep (Fig.~\ref{fig:sweep}) confirms the explanation for P3. With an inflation radius of 0.3\,m or smaller, the path goes through the pillar field (5.46\,m and 4.91\,m). The clearance drops to 0.29\,m and 0.20\,m. A clearance of 0.20\,m is less than the radius of the real Waffle Pi ($\approx 0.21$\,m). An inflation radius of 0.4\,m gives longer paths than the baseline (6.63\,m on P3), because the cost drops to zero at the radius and the cheapest route changes. A larger cost scaling factor lets obstacles feel smaller: 10 shortens P3 to 6.09\,m. Inflation radius and cost scaling factor trade path length against clearance. The planning time stays at 0.5--1\,ms in all configurations. It does not separate the planners in this small map.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{sweep_inflation_dijkstra.png}
+\caption{Task 1a, part 1: Dijkstra paths for inflation radius 0.5 (baseline), 0.4, 0.3 and 0.2\,m.}
+\label{fig:sweep}
+\end{figure*}
+
+Table~\ref{tab:1a_drive} and Fig.~\ref{fig:rviz} show the driving results. All 18 of 18 goals were reached, with no rejected start. DWB and TEB follow the plan with a mean deviation of a few centimetres, of the same order as the AMCL error (2--8\,cm). The true deviation contains both. TEB stays closer to the path than DWB on P2 and P3 (3.0--3.3\,cm against 6.4--7.4\,cm, without the outlier below). DWB cuts the corner at the start of P3 (20--28\,cm). We think the DWB critics trade path following against progress to the goal. \todo{check, e.g. with higher PathDist scale}
+
+TEB is slower (P3: 33\,s against 23\,s). It drives at about 0.20\,m/s and DWB at 0.27\,m/s, although both have \texttt{max\_vel\_x} 0.3\,m/s. The TEB parameter \texttt{penalty\_epsilon} is 0.1 (TEB example configuration), so the velocity penalty already starts at 0.2\,m/s. The time difference comes from the configuration, not from the method. We kept it. \todo{decide: keep, or retune TEB to the same speed and rerun}
+
+In repetition 3 on P3, TEB left the global path (68\,s, 10.8\,m driven instead of 6.2\,m, deviation up to 1.13\,m; Fig.~\ref{fig:tebdrive}). The robot turned into the gap between two pillars, stayed there for about 30\,s and returned. The most likely cause is a switch of the homotopy class. The launch log of this run is lost, so this is not proven. In the video, the local plan of TEB repeatedly jumps to a loop between the pillars. TEB may leave the global path, DWB cannot. We kept the default of TEB and report this as a property of the method.
+
+\begin{table}[t]
+\centering
+\caption{Task 1a, part 2: Dijkstra with DWB and TEB, mean over 3 repetitions (max in brackets). Dev.: deviation of the true path.}
+\label{tab:1a_drive}
+\footnotesize
+\begin{tabular}{llccccc}
+\toprule
+Pair & Ctrl. & Plan [m] & Driven [m] & Time [s] & Dev. [cm] & AMCL err. [cm] \\
+\midrule
+P1 & DWB & 1.18 & 0.96 & 4.4  & 4.3 (12)  & 3.7 \\
+   & TEB & 1.27 & 1.41 & 7.0  & 3.9 (23)  & 2.4 \\
+P2 & DWB & 3.58 & 3.29 & 11.9 & 7.4 (25)  & 5.2 \\
+   & TEB & 3.56 & 3.34 & 14.1 & 3.3 (14)  & 6.1 \\
+P3 & DWB & 6.38 & 6.32 & 23.4 & 6.4 (28)  & 8.3 \\
+   & TEB & 6.23 & 8.02 & 44.7 & 19.2 (113) & 6.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{rviz_p3_dijkstra_dwb.png}
+\caption{Task 1a: RViz at the end of P3 with Dijkstra and DWB. Red: planned path, green: estimated path (AMCL), orange: true path (Gazebo), blue: local plan.}
+\label{fig:rviz}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.6\textwidth]{drives_dijkstra_teb_all.png}
+\caption{Task 1a, part 2: Dijkstra with TEB, 3 repetitions (rows) of P1--P3 (columns). Bottom right: the detour of TEB between the pillars.}
+\label{fig:tebdrive}
+\end{figure*}
+
+% ------------------------------------------------------------
+\section{Task 1b: RRT Global Planner}
+
+\subsection{Implementation}
+The RRT planner is a Nav2 global planner plugin, based on the provided skeleton \cite{rrtskeleton}. It is loaded as planner \texttt{RRT} next to \texttt{GridBased} (Dijkstra) and \texttt{AStar}. The code of the five functions of the skeleton was written by Claude at our request. We read and checked it (see the DUIA in the appendix).
+
+\emph{Algorithm.} The tree starts at the start pose. In each iteration, a random point is sampled uniformly in the whole costmap (19.2\,m $\times$ 19.2\,m). The nearest node is found by linear search, and the tree is extended by one step towards the sample. A new node is added if the segment is free. The search stops when a node is close enough to the goal or after 5000 iterations. If the segment from the last node to the goal is free, the goal is appended, so the path ends exactly at the goal like the Dijkstra path.
+
+\emph{Collision check.} A cell is free if its cost is below \texttt{rrt.cost\_threshold}. Unknown cells and points outside the costmap are never free. Only the robot centre is checked, because the robot radius is in the inflation layer. A threshold of 253 (inscribed) means that the robot circle of 0.15\,m does not touch an obstacle. A threshold of 128 keeps the centre more than 0.29\,m from obstacles.
+
+\emph{Extensions.} Two switchable extensions are added: goal bias (a fraction of the samples is the goal) and shortcut smoothing of the finished path. Smoothing is greedy shortcutting. The straight segments are then resampled at the costmap resolution (5\,cm). Without resampling, DWB had no pose inside its $3\times3$\,m local costmap on long segments.
+
+\emph{Technical choices.} One random generator per planner is seeded with \texttt{rrt.seed}. Plans are reproducible: a second run of all 750 plans gave identical paths. The costmap is locked during planning. The plugin publishes on \texttt{rrt/plan} and \texttt{rrt/stats} (success, iterations, nodes), because the planner server already publishes \texttt{/plan}.
+
+\subsection{Experimental Setup and Evaluation}
+The baseline is plain RRT as in the skeleton (Table~\ref{tab:rrt_params}). Each variant changes one parameter: step 0.5\,m, goal bias 0.1, threshold 128, or smoothing on. We request 50 plans per pair and configuration without Gazebo (750 plans in total) and use Dijkstra from Task 1a as the reference. Metrics are length, planning time, clearance, success rate and iterations.
+
+For driving, RRT with DWB is run in Gazebo with 3 repetitions each for the baseline, smoothing and threshold 128. The threshold variant was added after the first run showed many replans. It is not combined with smoothing, so only one parameter changes. The reference is Dijkstra with DWB from Task 1a. A replan returns a different random route, so the deviation of each sample is computed against the plan that was active at that time. The number of plans per run is reported.
+
+\begin{table}[t]
+\centering
+\caption{RRT parameters of the baseline.}
+\label{tab:rrt_params}
+\footnotesize
+\begin{tabular}{lll}
+\toprule
+Parameter & Baseline & Variant \\
+\midrule
+\texttt{rrt.step} & 0.2\,m & 0.5\,m \\
+\texttt{rrt.goal\_bias} & 0 & 0.1 \\
+\texttt{rrt.cost\_threshold} & 253 & 128 \\
+\texttt{rrt.smoothing} & off & on \\
+Iterations (max.) & 5000 & -- \\
+\texttt{rrt.seed} & 1 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Results and Discussion}
+\emph{Planning.} Table~\ref{tab:cmp} compares the default planner with the RRT baseline. Table~\ref{tab:rrt_var} lists all variants, and Figs.~\ref{fig:rrtpaths} and~\ref{fig:rrtsum} show the paths and the metrics.
+
+\begin{table*}[t]
+\centering
+\caption{Dijkstra (default) against plain RRT. Planning: 20 Dijkstra requests, 50 RRT plans per pair; length and clearance are means over successful plans, RRT time is the median. Deviation: true path, mean over the 3 driven repetitions with DWB, against the active plan.}
+\label{tab:cmp}
+\footnotesize
+\begin{tabular}{llccccc}
+\toprule
+Pair & Planner & Success & Length [m] & Time [ms] & Clearance [m] & Deviation [cm] \\
+\midrule
+P1 & Dijkstra     & 100\,\% & 1.11            & 0.6 & 0.35 & 4.3 \\
+   & RRT baseline & 78\,\%  & $1.72\pm0.56$   & 5.9 & 0.21 & 5.0 \\
+P2 & Dijkstra     & 100\,\% & 3.29            & 0.7 & 0.32 & 7.4 \\
+   & RRT baseline & 86\,\%  & $4.49\pm1.16$   & 3.5 & 0.17 & 7.9 \\
+P3 & Dijkstra     & 100\,\% & 6.40            & 0.9 & 0.34 & 6.4 \\
+   & RRT baseline & 84\,\%  & $7.31\pm0.92$   & 4.8 & 0.17 & 8.8 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Task 1b: RRT variants, 50 plans per pair. Found: successful plans of 50; length [m] and clearance [m]: mean over successful plans.}
+\label{tab:rrt_var}
+\footnotesize
+\begin{tabular}{lccccccccc}
+\toprule
+ & \multicolumn{3}{c}{P1} & \multicolumn{3}{c}{P2} & \multicolumn{3}{c}{P3} \\
+Configuration & found & length & clear. & found & length & clear. & found & length & clear. \\
+\midrule
+Dijkstra       & --    & 1.11 & 0.35 & --    & 3.29 & 0.32 & --    & 6.40 & 0.34 \\
+Baseline       & 39    & 1.72 & 0.21 & 43    & 4.49 & 0.17 & 42    & 7.31 & 0.17 \\
+Step 0.5\,m    & 35    & 2.96 & 0.21 & 40    & 4.70 & 0.18 & 39    & 7.34 & 0.17 \\
+Goal bias 0.1  & 50    & 1.64 & 0.24 & 50    & 4.09 & 0.20 & 50    & 6.77 & 0.17 \\
+Threshold 128  & 33    & 1.73 & 0.31 & 33    & 4.47 & 0.31 & 41    & 7.60 & 0.30 \\
+Smoothing      & 39    & 1.10 & 0.35 & 43    & 3.20 & 0.34 & 42    & 5.93 & 0.19 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{rrt_paths_base.png}
+\caption{Task 1b: all successful RRT baseline paths (blue) for P1--P3, with the Dijkstra path (red).}
+\label{fig:rrtpaths}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.7\textwidth]{rrt_summary.png}
+\caption{Task 1b: success rate, path length, minimum clearance and iterations for each configuration and pair. The red line is Dijkstra.}
+\label{fig:rrtsum}
+\end{figure*}
+
+Plain RRT fails in 14--22\,\% of the plans. Only 8--10\,\% of the iterations add a node. The samples are drawn in the whole map, and the free area is only 5.4\,\% of it (19.8\,m$^2$ of 369\,m$^2$), so most extensions hit a wall. The paths are longer than the Dijkstra paths (P1 +55\,\%, P2 +36\,\%, P3 +14\,\%) and differ from plan to plan. RRT finds a free path, not the cheapest one. The clearance of plain RRT is 0.17--0.21\,m, because the paths pass obstacles at the minimum allowed distance. Dijkstra keeps 0.32--0.35\,m. On P3, RRT also goes through the pillar field, which Dijkstra avoids. Values of 0.14\,m come from the discretization of our clearance (distance between cell centres) and are not collisions. The planning time of RRT is 1--6\,ms and roughly proportional to the iterations. All times are small compared with the controller rate.
+
+The variants behave as follows. Goal bias 0.1 gives a 100\,\% success rate, about 210 iterations and slightly shorter paths. In a world with a wall between start and goal, a goal bias can make the tree get stuck at the wall. A step of 0.5\,m lowers the success rate and gives longer paths, because a long step hits obstacles more often. Threshold 128 gives the designed clearance of 0.30\,m, but the success rate drops to 66\,\% on P1 and P2, since the free space shrinks. Smoothing does not change the trees (same seed) and does not help to find a path. It shortens the paths: P1 and P2 become the straight line (1.10\,m and 3.20\,m, shorter than Dijkstra), and P3 becomes 5.93\,m.
+
+\emph{Driving.} Table~\ref{tab:1b_drive} and Fig.~\ref{fig:rrtdrive} show the drives. All 27 of 27 goals were reached. Four starts were rejected by the localization check (2 localization errors, 2 starts not reached). DWB follows RRT paths as well as Dijkstra paths: the mean deviation is 3--10\,cm. DWB also smooths the zig-zag. On P3, the first RRT plan is 7.38\,m long and the robot drives 5.60\,m.
+
+Plain RRT needed more than one plan in 7 of 9 runs, smoothed RRT in 2 of 9 and RRT with threshold 128 in none. Dijkstra replanned in 1 of 9 runs. We see three causes. First, RRT can find no path in 5000 iterations; the behavior tree then clears the costmap and plans again. Second, the controller can get stuck, and the tree plans again. Third, most replans of plain RRT happen without either of these. The tree checks the path at 1\,Hz and plans again if it became invalid. Most likely the live costmap puts poses that pass a pillar at 0.16\,m into inscribed cost. No replan with threshold 128 supports this. Nav2 does not log this check, so it is not proven. Every new plan is a different random route (Fig.~\ref{fig:rrtdrive}), whereas Dijkstra would return the same path.
+
+\begin{table}[t]
+\centering
+\caption{Task 1b: driving with DWB, mean over 3 repetitions. Plans: number of plans per run. Dev.: deviation of the true path against the active plan.}
+\label{tab:1b_drive}
+\footnotesize
+\begin{tabular}{llcccc}
+\toprule
+Pair & Planner & Plans & Driven [m] & Time [s] & Dev. [cm] \\
+\midrule
+P1 & Dijkstra   & 1, 1, 1 & 0.96 & 4.4  & 4.3 \\
+   & RRT        & 1, 2, 1 & 0.93 & 7.9  & 5.0 \\
+   & RRT smooth & 1, 1, 1 & 1.07 & 4.2  & 10.0 \\
+   & RRT thr.\,128 & 1, 1, 1 & 1.00 & 8.7 & 2.6 \\
+P2 & Dijkstra   & 2, 1, 1 & 3.29 & 11.9 & 7.4 \\
+   & RRT        & 2, 3, 2 & 3.26 & 17.6 & 7.9 \\
+   & RRT smooth & 1, 1, 1 & 2.88 & 15.4 & 5.8 \\
+   & RRT thr.\,128 & 1, 1, 1 & 3.48 & 12.6 & 6.9 \\
+P3 & Dijkstra   & 1, 1, 1 & 6.32 & 23.4 & 6.4 \\
+   & RRT        & 5, 3, 2 & 5.60 & 22.4 & 8.8 \\
+   & RRT smooth & 1, 4, 2 & 6.09 & 24.0 & 7.0 \\
+   & RRT thr.\,128 & 1, 1, 1 & 6.33 & 24.9 & 6.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.6\textwidth]{drives_rrt_dwb_all.png}
+\caption{Task 1b: RRT baseline with DWB, 3 repetitions (rows) of P1--P3 (columns). Blue: first plan, violet: later plans, green and red: estimated and true path. The planned path is shown in RViz in the videos. \todo{RViz screenshot of an RRT run, possibly with the tree}}
+\label{fig:rrtdrive}
+\end{figure*}
+
+% ------------------------------------------------------------
+\section{Task 2a: Waypoint Navigation with the Real Robot}
+
+\subsection{Implementation}
+\emph{Setup.} The robot is a TurtleBot3 Waffle Pi (Ubuntu 22.04, Humble). Nav2 and our program run on our own laptop (WSL2, Ubuntu 22.04, Humble) on the \texttt{deec-robots} Wi-Fi, with \texttt{ROS\_DOMAIN\_ID} set to the robot id. The ROS 2 discovery does not reach the robot from WSL2 in the default network mode, so we use the mirrored networking mode. Localization is AMCL \cite{thrun2005probrob} on the map \texttt{map\_2a\_merged} from MP1, used unchanged. It has fewer unknown cells inside the room than the final MP1 map (6.2\,\% against 15.4\,\%). Unknown speckles and small gaps in the walls remain.
+
+\emph{Waypoints.} The waypoints are (2.8, 3.5), (5.1, 0.9), (5.2, 3.0) and (0.5, 1.4)\,m in the \texttt{map} frame, placed as in Fig.~1 of the assignment. They are at least 0.55\,m from the walls and not in unknown cells. The yaw is the direction to the next waypoint.
+
+\emph{Program.} A small Python program (rclpy) sends one waypoint with a \texttt{NavigateToPose} action client, waits for the result, logs result and time, and sends the next waypoint. An aborted waypoint is tried once more and then skipped. The option \texttt{--planners dijkstra rrt} drives one round per planner in the same Nav2 session, so both rounds share the AMCL initialization.
+
+\emph{Parameters.} The planners are Dijkstra and RRT (baseline, as in the skeleton) with DWB. For RRT, \texttt{rrt.allow\_unknown} is true: otherwise every segment through an unknown speckle is rejected. This parameter is false in Task 1b, so those results do not change. The robot radius stays at 0.15\,m as in Task 1, but the real Waffle Pi reaches about 0.21\,m from its centre. The \texttt{xy\_goal\_tolerance} is 0.10\,m in the lab (0.25\,m in Task 1), because in the first test the robot stopped 25\,cm before the last waypoint. All transform tolerances are 1.0\,s in the lab, see below.
+
+\emph{Test before the lab.} A Gazebo world generated from \texttt{map\_2a\_merged} (walls from the occupied cells) was used to test the program and both variants.
+
+\subsection{Experimental Setup and Evaluation}
+The robot is placed by eye roughly at waypoint 4. The initial pose is set in RViz (``2D Pose Estimate'') until the laser points lie on the map walls. AMCL needs only an initial guess. One round drives 1, 2, 3, 4 and ends at the start. The metrics of Task 1 are computed per leg: planned and driven path length, planning time, deviation of the estimated path from the active plan, and minimum clearance to the map. The estimated path is the AMCL pose, because there is no ground truth in the lab, so deviation and clearance include the AMCL error. All data are recorded in a rosbag (\texttt{/amcl\_pose}, \texttt{/plan}, \texttt{/odom}, \texttt{/scan}, \texttt{/tf}, \texttt{/local\_plan}, \texttt{/cmd\_vel}), and the metrics and plots are computed afterwards. The RViz video is made from the bag. \todo{video link}
+
+\subsection{Results and Discussion}
+\emph{Failed runs.} Two earlier runs failed with ``Transform data too old when converting from odom to map'' and ``Controller patience exceeded''. Nav2 then ran its recovery behaviors, which looked like random driving. In both runs, \texttt{/odom} arrived at 5--9\,Hz instead of 20\,Hz and the delay of \texttt{/scan} and \texttt{/odom} varied up to about 1\,s. AMCL dropped scans, so map to odom was 0.5--0.85\,s old, while DWB allowed 0.5\,s. We set all transform tolerances to 1.0\,s (AMCL, behavior tree, DWB, both costmaps, behavior server). The controller may now use a pose up to 1\,s old (up to 0.26\,m at full speed). This is a limitation of running Nav2 off-board over Wi-Fi.
+
+\emph{Run with both planners.} In the third run, Dijkstra (round 1) and RRT (round 2) reached all 8 waypoints. The final distance to the waypoint was at most 0.11\,m. Table~\ref{tab:2a} and Fig.~\ref{fig:2a} show the legs.
+
+\begin{table}[t]
+\centering
+\caption{Task 2a: one round per planner on the real robot. Plan: first plan of the leg; replans: number of replans in the leg.}
+\label{tab:2a}
+\footnotesize
+\begin{tabular}{llcccc}
+\toprule
+Leg & Planner & Time [s] & Plan [m] & Driven [m] & Replans \\
+\midrule
+to 1 & Dijkstra & 23.3 & 5.81 & 5.42 & 1 \\
+     & RRT      & 33.5 & 9.74 & 7.16 & 0 \\
+to 2 & Dijkstra & 23.8 & 3.78 & 4.45 & 0 \\
+     & RRT      & 27.2 & 4.84 & 5.22 & 0 \\
+to 3 & Dijkstra & 13.9 & 2.28 & 2.27 & 0 \\
+     & RRT      & 24.0 & 2.72 & 3.68 & 1 \\
+to 4 & Dijkstra & 33.0 & 5.49 & 6.65 & 0 \\
+     & RRT      & 68.9 & 7.43 & 12.30 & 18 \\
+\midrule
+Total & Dijkstra & 93.9 & 17.4 & -- & \\
+      & RRT      & 153.6 & 24.7 & -- & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.43\textwidth]{task2a_run3_round1_dijkstra.png}\hfill
+\includegraphics[width=0.43\textwidth]{task2a_run3_round2_rrt.png}
+\caption{Task 2a: estimated paths (solid, AMCL) and first plans (dashed) of the four legs. Left: Dijkstra with DWB, right: RRT with DWB. Crosses mark replans. \todo{RViz screenshots of planned and estimated path of both planners}}
+\label{fig:2a}
+\end{figure*}
+
+Dijkstra needed 93.9\,s and RRT 153.6\,s. The first plans have 17.4\,m and 24.7\,m in total. On leg 4, RRT replanned 18 times and Nav2 ran 4 recovery behaviors. The robot got caught on table legs, as we saw in the lab. The clearance of the Dijkstra plans to the map is at least 0.43\,m on every leg. The first RRT plans have 0.14--0.22\,m, and the replans on leg 4 go down to 0.10\,m. The RRT baseline accepts every cell with cost below 253 and does not prefer clearance. NavFn minimizes the inflation cost and stays in the middle of the free space. Since the real robot reaches about 0.21\,m from its centre, RRT paths can touch table legs. In Task 1b, threshold 128 gave a clearance of about 0.30\,m. \todo{deviation per leg (estimated path against the active plan) from the bags}
+
+In an earlier test with Dijkstra, leg 4 was planned around the top of the table (8.1\,m instead of about 5\,m below it). Likely causes are that NavFn with \texttt{allow\_unknown} gives unknown cells almost obstacle cost, that the passage below the table passes unknown speckles of the map, and that an obstacle not in the map (chair or person) stood at the lower right end of the table. \todo{state whether the long route is kept as a result or \texttt{track\_unknown\_space: false} is tested}
+
+\emph{Limitations.} The bag lost many \texttt{/tf} messages (gaps of up to 17\,s in map to odom while \texttt{/amcl\_pose} was complete), so the plots and the replay compute map to odom from \texttt{/amcl\_pose} and \texttt{/odom}. Only one round per planner is available so far. \todo{second round per planner, if lab time allows} The spread cannot be estimated from one round.
+
+% ------------------------------------------------------------
+\section{Task 2b: Q-Learning}
+
+\subsection{Implementation}
+\emph{Environment.} Q-learning \cite{watkins1992qlearning,sutton2018rl} does not run on the robot but in a small Python grid world built from the MP1 map (\texttt{mp1/maps/map\_2a\_merged}), without Gazebo. A transition only looks up the next cell, so 2000 episodes take a few seconds; on the robot one episode would take one to three minutes. The grid has $5\times5$ cells of 1.58\,m (Fig.~\ref{fig:qgrid}). Its origin is shifted to $(-1.8,-1.55)$\,m so that the centre of the goal cell is free; with the room corner as origin it lies in the table. A cell is blocked if an occupied map cell lies within 0.25\,m of its centre. A forward move is allowed only if the straight segment between the two cell centres keeps 0.20\,m from occupied cells. 18 of the 25 cells are reachable.
+
+\emph{States and actions.} The state is the cell and the heading (E, N, W, S), so there are 100 states. The actions are forward (to the next cell), turn left, turn right (90$^\circ$) and stay.
+
+\emph{Rewards.} Entering the goal cell (the cell of waypoint 4) gives +100 and ends the episode. Every action gives $-1$, also stay, so the agent prefers short ways. A forward move into a blocked cell gives $-10$ and the robot stays. An episode has at most 50 actions.
+
+\emph{Update.} The Q-table starts at 0 and is updated after each action with
+\begin{equation}
+Q(s,a) \leftarrow Q(s,a) + \alpha\left[r + \gamma \max_{a'} Q(s',a') - Q(s,a)\right],
+\end{equation}
+without the max term when the goal is reached. Actions are chosen $\varepsilon$-greedy.
+
+\emph{Execution on the robot.} The learned policy is executed greedily on the real TurtleBot3, without a global planner. The state is computed from the AMCL pose (cell) and the yaw rounded to the nearest compass heading. A P-controller executes the actions with \texttt{/cmd\_vel}: a turn rotates to the next compass heading, a forward move drives straight to the next cell centre. A laser stop triggers below 0.25\,m in front of the robot.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{task2b_grid.png}
+\caption{Task 2b: grid on the MP1 map. Grey: blocked or not reachable cells. Green: goal cell (waypoint 4). Orange: cell of waypoint 3 with the paper marker. Red: start poses on the real robot.}
+\label{fig:qgrid}
+\end{figure}
+
+\subsection{Experimental Setup and Evaluation}
+\emph{Learning.} Every episode starts in a random reachable cell (not the goal) with a random heading. The baseline uses $\alpha=0.1$, $\gamma=0.9$ and $\varepsilon$ decreasing linearly from 1.0 to 0.05 over 2000 episodes. Two variants change one parameter each: $\gamma=0.5$, and a constant $\varepsilon=0.1$. Every configuration is trained with 5 random seeds; the curves show the mean.
+
+\emph{Real robot.} The baseline policy is executed from 3 start poses (Fig.~\ref{fig:qgrid}). Start 1 is in the cell of waypoint 3, which is marked physically with a paper marker. The marker is our interpretation of the assignment. It does not affect the learning.
+
+\emph{Evaluation.} We use three measures in simulation. The mean of $\max_a Q(s,a)$ over all states shows the progress of the Q-function. The number of actions per episode shows how fast the agent reaches the goal while it learns. After every 10 episodes, the greedy policy is run from all 68 start states; we count how often it reaches the goal and how often it does so with the minimum number of actions (from a breadth-first search on the grid). On the robot we report the number of actions, the time, and whether the measured cell after each action matches the model.
+
+\subsection{Results and Discussion}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{task2b_progress.png}
+\caption{Task 2b: learning progress, mean over 5 seeds. Left: mean $\max_a Q$. Middle: actions per episode (moving mean over 50 episodes). Right: share of start states from which the greedy policy reaches the goal (dashed) and with the minimum number of actions (solid).}
+\label{fig:qprogress}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{task2b_policy_base.png}
+\caption{Task 2b: greedy policy of the baseline (seed 0), one panel per heading. Red arrow: forward. L/R: turn left/right. The number is $\max_a Q$ of the state.}
+\label{fig:qpolicy}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Task 2b: results in simulation (mean over 5 seeds, after 2000 episodes)}
+\label{tab:qresults}
+\begin{tabular}{lcccc}
+\toprule
+Variant & mean $\max Q$ & reaches goal & optimal & $\geq$95\,\% optimal \\
+\midrule
+Baseline & 56.8 & 100\,\% & 100\,\% & episode 210 \\
+$\gamma=0.5$ & 13.2 & 100\,\% & 100\,\% & episode 300 \\
+$\varepsilon=0.1$ const. & 54.8 & 100\,\% & 95\,\% & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:qprogress} and Table~\ref{tab:qresults} show the results in simulation. With the baseline, the Q-values rise during the first 700 episodes and then stay constant. After about 210 episodes the greedy policy is optimal in at least 95\,\% of the start states. The episodes are long at first (about 40 actions) because $\varepsilon$ is high and the agent mostly explores; they get shorter as $\varepsilon$ decreases.
+
+With $\gamma=0.5$ the Q-values are much smaller (13.2 against 56.8), because the goal reward is discounted by a factor of 0.5 per action. The order of the actions in a state does not change, so the greedy policy is the same and also optimal. In this small grid, with at most 10 actions to the goal, a small $\gamma$ does not hurt.
+
+With a constant $\varepsilon=0.1$ the agent acts mostly greedily from the start. The episodes are short after about 200 episodes, but the agent explores less. The Q-values converge more slowly, and in 5\,\% of the start states the policy keeps a longer, but still successful, way.
+
+Fig.~\ref{fig:qpolicy} shows the learned policy. From every reachable cell the policy turns towards the goal and drives around the table on the shortest way.
+
+\todo{results of the 3 runs on the real robot (actions, time, measured vs.\ model cell), RViz screenshot or video}
+
+% ------------------------------------------------------------
+\section{Conclusions}
+\emph{Work done.} We compared Dijkstra and A* in simulation and found the same paths with similar planning times, with the costmap parameters trading length against clearance. We drove Dijkstra with DWB and TEB: both follow the plan within a few centimetres, TEB closer than DWB but with one detour caused by its homotopy class planning. We implemented RRT as a Nav2 plugin with goal bias and smoothing. Compared with Dijkstra, plain RRT fails in 14--22\,\% of the plans, gives longer paths and keeps less clearance (0.17--0.21\,m against 0.32--0.35\,m), and needs more replans in simulation. On the real robot, RRT was slower than Dijkstra (153.6\,s against 93.9\,s), and one leg needed 18 replans. In Task 2b a tabular Q-learning agent learned an optimal policy to the cell of waypoint 4 in a grid world built from the map within about 200 episodes. \todo{robot result}
+
+\emph{Concepts learned.} The default planner returns the cheapest path under the cost of the costmap, while RRT returns any free path. A sampling-based planner needs a good sampling range and a clearance rule. Evaluating a random planner needs many plans and a fixed seed. A simulation with the same parameters does not transfer directly to the real robot: Wi-Fi delay, the robot radius and unknown cells in the map changed the results.
+
+\emph{Areas for improvement.}
+\begin{itemize}
+  \item Sample RRT only inside the free area (bounding box of the free space), and use RRT* for shorter paths.
+  \item Use a footprint or a larger robot radius (0.22\,m) in the lab, or a clearance-aware RRT.
+  \item Run Nav2 on the robot or on the lab computer to avoid the Wi-Fi delay.
+  \item Retune TEB to the speed of DWB and check the DWB critic weights at the corner of P3.
+  \item Drive more rounds on the real robot to estimate the spread.
+  \item Clean the lab map (unknown cells, wall gaps).
+\end{itemize}
+
+\bigskip
+Videos: \todo{link to videos}
+
+% ------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+% ------------------------------------------------------------
+\appendices
+\section{Declaration of AI Usage (DUIA)}
+\todo{fill in the DUIA form. Notes: Claude (Anthropic) wrote the code of the five RRT functions (Task 1b) and the extensions at our request, and we read and checked it. Claude also helped with scripts, launch files, the analysis, the code of Task 2, this report and wording. List the tools, prompts and parts of the work as the DUIA requires.}
+
+\end{document}
