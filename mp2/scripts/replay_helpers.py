@@ -34,11 +34,12 @@ import rclpy.executors
 import rosbag2_py
 import yaml
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TransformStamped
-from nav_msgs.msg import Odometry, Path
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.serialization import deserialize_message
 from rosgraph_msgs.msg import Clock
+from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -75,6 +76,19 @@ class ReplayHelpers(Node):
         transforms = read_tf_static(os.path.expanduser(args.bag))
         self.pub_static.publish(TFMessage(transforms=transforms))
         self.get_logger().info(f'/tf_static: {len(transforms)} transforms from the bag')
+        # RViz sometimes logs "Detected jump back in time. Resetting RViz." during the replay
+        # (Task 2b bags) and then loses everything that was sent only once: the static transforms
+        # (laser, robot model) and the map. Both are therefore sent again every second.
+        self.create_timer(1.0, lambda: self.pub_static.publish(TFMessage(transforms=transforms)))
+        self.map_msg = None
+        self.pub_map = self.create_publisher(OccupancyGrid, '/map', latched)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
+        self.create_timer(1.0, lambda: self.map_msg and self.pub_map.publish(self.map_msg))
+        # the robot description (robot model) as well, every 2 s
+        self.description = None
+        self.pub_desc = self.create_publisher(String, '/robot_description', latched)
+        self.create_subscription(String, '/robot_description', self.on_description, latched)
+        self.create_timer(2.0, lambda: self.description and self.pub_desc.publish(self.description))
 
         self.pub_path = self.create_publisher(Path, 'mp2/driven_estimated', latched)
         self.path = Path()
@@ -131,6 +145,14 @@ class ReplayHelpers(Node):
                     m.color.r, m.color.g, m.color.b, m.color.a = 1.0, 0.6, 0.0, 1.0
                 out.markers.append(m)
         return out
+
+    def on_description(self, msg):
+        if self.description is None:
+            self.description = msg
+
+    def on_map(self, msg):
+        if self.map_msg is None:
+            self.map_msg = msg
 
     def on_bag_tf(self, msg):
         transforms = [tf for tf in msg.transforms

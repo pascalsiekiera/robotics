@@ -137,7 +137,7 @@ start map_server ros2 run nav2_map_server map_server --ros-args \
 start rsp ros2 run robot_state_publisher robot_state_publisher --ros-args \
   --params-file "$WORK/rsp.yaml" -r /tf:=/mp2_replay/rsp_tf -r /tf_static:=/mp2_replay/rsp_tf_static
 start helpers python3 "$MP2/scripts/replay_helpers.py" --bag "$BAG" \
-  --waypoints "$HELPER_WP" --clock-file "$WORK/clock.txt"
+  --waypoints "$HELPER_WP" --clock-file "$WORK/clock.txt" --ros-args -p use_sim_time:=true
 for step in configure activate; do
   for _ in $(seq 30); do
     ros2 lifecycle set --no-daemon --spin-time 2 /map_server "$step" 2> /dev/null | grep -q successful && break
@@ -209,13 +209,12 @@ def text(s, x, y, size, color='white', enable=None):
     out = f"drawtext=fontfile={font}:text='{esc(s)}':x={x}:y={y}:fontsize={size}:fontcolor={color}"
     return out + (f":enable='between(t,{enable[0]:.2f},{enable[1]:.2f})'" if enable else '')
 
-f = [f'crop={crop}', 'setpts=0.5*PTS',
-     'drawbox=x=0:y=0:w=iw:h=84:color=black@0.6:t=fill',
-     text(title, 12, 8, 20)]
-if 'steps' in log:   # Task 2b: one label per action of the policy
+f = [f'crop={crop}', 'setpts=0.5*PTS']
+if 'steps' in log:   # Task 2b: one label per action of the policy (3 header lines)
     heading = 'ENWS'
-    f += [text('red: route predicted by the policy   green: estimated path (AMCL)   (2x speed)', 12, 34, 15),
-          text('grid cells: green goal (WP4), orange cell of WP3, grey blocked   yellow: laser', 'w-tw-12', 60, 15)]
+    f += ['drawbox=x=0:y=0:w=iw:h=108:color=black@0.6:t=fill', text(title, 12, 8, 20),
+          text('red: route predicted by the policy   green: estimated path (AMCL)   (2x speed)', 12, 34, 15),
+          text('cells: green goal (WP4), orange cell of WP3, grey blocked   yellow: laser', 12, 56, 15)]
     steps = log['steps']
     for i, s in enumerate(steps):
         t_next = steps[i + 1]['t_start'] if i + 1 < len(steps) else s['t_end'] + 1.0
@@ -223,14 +222,15 @@ if 'steps' in log:   # Task 2b: one label per action of the policy
         i1, j1 = s['measured_next'][:2]
         label = (f"action {s['step']}: {s['action']}  ({i0},{j0}) {heading[h0]} -> cell ({i1},{j1})"
                  f"  ({s['outcome']}, {s['t_end'] - s['t_start']:.0f} s)")
-        f.append(text(label, 12, 58, 18, 'yellow' if s['outcome'] == 'ok' else 'orange',
+        f.append(text(label, 12, 82, 18, 'yellow' if s['outcome'] == 'ok' else 'orange',
                       (vt(s['t_start']), vt(t_next))))
     end = tuple(steps[-1]['measured_next'][:2])
     f.append(text(f"end: cell {end}, {len(steps)} actions, {steps[-1]['t_end'] - steps[0]['t_start']:.0f} s"
-                  f" ({log['result']})", 12, 58, 18, 'white', (vt(steps[-1]['t_end'] + 1.0), 1e6)))
+                  f" ({log['result']})", 12, 82, 18, 'white', (vt(steps[-1]['t_end'] + 1.0), 1e6)))
 else:
     attempts = sorted(log['attempts'], key=lambda a: a['t_start'])
-    f += [text('red: global plan   green: estimated path (AMCL)   blue: local plan   (2x speed)', 12, 34, 15),
+    f += ['drawbox=x=0:y=0:w=iw:h=84:color=black@0.6:t=fill', text(title, 12, 8, 20),
+          text('red: global plan   green: estimated path (AMCL)   blue: local plan   (2x speed)', 12, 34, 15),
           text('yellow dots: laser scan   orange: waypoints', 'w-tw-12', 60, 15)]
     for i, a in enumerate(attempts):
         t_next = attempts[i + 1]['t_start'] if i + 1 < len(attempts) else a['t_end'] + 1.0

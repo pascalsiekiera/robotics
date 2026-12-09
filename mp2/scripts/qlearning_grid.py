@@ -30,6 +30,9 @@ Output (default mp2/data/task2b, mp2/figures):
     task2b_progress.png          the three curves for all variants
     task2b_policy_<variant>.png  greedy action per state on the map, one panel per heading
     task2b_grid.png              grid with cell indices and centres, robot start poses (lab)
+    task2b_q_over_time_<variant>.png  Q(s, a) over the episodes for the states of robot run start1
+    task2b_qtable_<variant>.png  whole Q-table after 50, 200, 500, 2000 episodes (heat maps)
+    qtable_<variant>_seed0.csv   whole Q-table after 10, 50, 100, 200, 500, 1000, 2000 episodes
 
 Example:
     python3 qlearning_grid.py              # all variants of the config
@@ -52,6 +55,8 @@ REPO = os.path.dirname(MP2)
 HEADINGS = ['E', 'N', 'W', 'S']
 DIRS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 ACTIONS = ['forward', 'left', 'right', 'stay']
+SNAPSHOT_EVERY = 10                             # episodes between two saved Q-tables
+TABLE_EPISODES = [10, 50, 100, 200, 500, 1000, 2000]   # Q-table CSV / heat maps
 
 
 class GridWorld:
@@ -164,6 +169,7 @@ def train(world, variant, episodes, max_steps, rng, min_dist):
     for i, j in world.free_cells():
         mask[i, j, :] = True
     hist = {k: np.zeros(episodes) for k in ('mean_max_q', 'actions', 'reach', 'optimal')}
+    snapshots = [q.copy()]      # Q-table after 0, 10, 20, ... episodes
     for e in range(episodes):
         eps = eps0 + (eps1 - eps0) * e / max(episodes - 1, 1)
         s = starts[rng.integers(len(starts))]
@@ -183,6 +189,9 @@ def train(world, variant, episodes, max_steps, rng, min_dist):
             hist['optimal'][e] = np.mean([n == min_dist[s0] for n, s0 in zip(steps, starts)])
         else:
             hist['reach'][e], hist['optimal'][e] = hist['reach'][e - 1], hist['optimal'][e - 1]
+        if (e + 1) % SNAPSHOT_EVERY == 0:
+            snapshots.append(q.copy())
+    hist['q_snapshots'] = np.array(snapshots)
     return q, hist
 
 
@@ -263,6 +272,83 @@ def plot_grid(world, starts, path):
     plt.close(fig)
 
 
+def route_states(world, q, start):
+    """States visited by the greedy policy from start (the route of a robot run)."""
+    states = [start]
+    for _ in range(50):
+        s, _, done = world.step(states[-1], int(np.argmax(q[states[-1]])))
+        if done:
+            break
+        states.append(s)
+    return states
+
+
+def plot_q_over_time(world, snapshots, states, name, path):
+    """Q(s, a) of the four actions over the episodes, one panel per state of a route."""
+    ep = np.arange(len(snapshots)) * SNAPSHOT_EVERY
+    cols = min(len(states), 4)
+    rows = -(-len(states) // cols)
+    fig, axes = plt.subplots(rows, cols, figsize=(4.2 * cols, 3 * rows), sharex=True, sharey=True,
+                             squeeze=False)
+    for ax, st in zip(axes.flat, states):
+        final = snapshots[-1][st]
+        for a, color in zip(range(len(ACTIONS)), ('tab:red', 'tab:purple', 'tab:blue', 'tab:gray')):
+            best = a == int(np.argmax(final))
+            ax.plot(ep, snapshots[:, st[0], st[1], st[2], a], color=color, lw=2.2 if best else 1,
+                    label=f'{ACTIONS[a]} ({final[a]:.1f})')
+        ax.set_title(f'state ({st[0]},{st[1]}) {HEADINGS[st[2]]}', fontsize=10)
+        ax.legend(fontsize=7, loc='lower right')
+        ax.grid(alpha=0.3)
+    for ax in axes.flat[len(states):]:
+        ax.axis('off')
+    for ax in axes[-1]:
+        ax.set_xlabel('episode')
+    for ax in axes[:, 0]:
+        ax.set_ylabel('Q(s, a)')
+    fig.suptitle(f'Q-values over the episodes along the route of robot run start1 ({name}, seed 0; '
+                 'thick: greedy action, value after the last episode in brackets)')
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def plot_qtable(world, snapshots, name, path):
+    """The whole Q-table (rows: states, columns: actions) after several episodes, as heat maps."""
+    states = world.start_states()
+    shown = [e for e in (50, 200, 500, 2000) if e // SNAPSHOT_EVERY < len(snapshots)]
+    fig, axes = plt.subplots(1, len(shown), figsize=(3.3 * len(shown), 15), sharey=True)
+    vmax = snapshots[-1].max()
+    for ax, e in zip(np.atleast_1d(axes), shown):
+        table = np.array([snapshots[e // SNAPSHOT_EVERY][st] for st in states])
+        ax.imshow(table, cmap='viridis', vmin=min(0, table.min()), vmax=vmax, aspect='auto')
+        for r, row in enumerate(table):
+            best = int(np.argmax(row))
+            for c, v in enumerate(row):
+                ax.text(c, r, f'{int(round(v))}', ha='center', va='center', fontsize=5.5,
+                        color='white' if v < 0.6 * vmax else 'black',
+                        fontweight='bold' if c == best else 'normal')
+        ax.set_xticks(range(len(ACTIONS)), ACTIONS, rotation=45, fontsize=8)
+        ax.set_title(f'after {e} episodes', fontsize=10)
+    ax0 = np.atleast_1d(axes)[0]
+    ax0.set_yticks(range(len(states)), [f'({i},{j}) {HEADINGS[h]}' for i, j, h in states], fontsize=6)
+    fig.suptitle(f'Q-table ({name}, seed 0): state (cell, heading) x action; bold: greedy action')
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def write_qtable_csv(world, snapshots, path):
+    with open(path, 'w') as f:
+        f.write('episode,i,j,heading,' + ','.join(ACTIONS) + ',greedy\n')
+        for e in TABLE_EPISODES:
+            if e // SNAPSHOT_EVERY >= len(snapshots):
+                continue
+            q = snapshots[e // SNAPSHOT_EVERY]
+            for st in world.start_states():
+                f.write(f'{e},{st[0]},{st[1]},{HEADINGS[st[2]]},'
+                        + ','.join(f'{v:.2f}' for v in q[st]) + f',{ACTIONS[int(np.argmax(q[st]))]}\n')
+
+
 def plot_progress(results, path):
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.2))
     for name, hist in results.items():
@@ -322,6 +408,13 @@ def main():
                          open=world.open, goal=world.goal, origin=world.origin, cell=world.cell,
                          **{f'hist_{k}': v for k, v in hist.items()})
                 plot_policy(world, q, name, os.path.join(args.figures, f'task2b_policy_{name}.png'))
+                snaps = hist['q_snapshots']
+                write_qtable_csv(world, snaps, os.path.join(args.out, f'qtable_{name}_seed0.csv'))
+                start = cfg['robot_starts'][0]
+                start = tuple(start['cell']) + (HEADINGS.index(start['heading']),)
+                plot_q_over_time(world, snaps, route_states(world, q, start), name,
+                                 os.path.join(args.figures, f'task2b_q_over_time_{name}.png'))
+                plot_qtable(world, snaps, name, os.path.join(args.figures, f'task2b_qtable_{name}.png'))
         last = {k: np.mean([h[k][-1] for h in results[name]]) for k in ('mean_max_q', 'reach', 'optimal')}
         optimal = np.mean([h['optimal'] for h in results[name]], axis=0)
         below = np.nonzero(optimal < 0.95)[0]

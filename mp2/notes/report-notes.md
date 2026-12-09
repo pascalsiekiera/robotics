@@ -492,6 +492,15 @@ The best values are the optimal ones: 100 for the action into the goal, then −
 worse than the best action (same state again, −1). runs start2 and start3 use the same states from
 (3,2) S on.
 
+Q-values over time (qlearning_grid.py saves the Q-table every 10 episodes, seed 0):
+- figures/task2b_q_over_time_<variant>.png: Q(s, a) of the 4 actions over the episodes for the 7
+  states of run start1. Near the goal the values rise first (episode ~100–250), further away later
+  (~300–500), constant after ~700; the greedy action is in front after ~300–400 episodes.
+- figures/task2b_qtable_<variant>.png: whole Q-table (68 states × 4 actions) after 50, 200, 500,
+  2000 episodes as heat maps with the values.
+- data/task2b/qtable_<variant>_seed0.csv: whole Q-table after 10, 50, 100, 200, 500, 1000, 2000
+  episodes.
+
 Videos: videos/task2b_robot_start{1,2,3}_rviz.mp4 (RViz replay from the bags, record_lab_replay.sh
 with the policy log; grid and policy route from the bag's /waypoints).
 

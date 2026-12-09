@@ -429,6 +429,15 @@ State & forward & left & right & stay \\
 \end{tabular}
 \end{table}
 
+Fig.~\ref{fig:qovertime} shows how these Q-values develop over the episodes. At first they stay close to 0 or become slightly negative, because every action costs $-1$ and moves into walls cost $-10$. The states next to the goal rise first, after about 100--250 episodes, because the reward of +100 is passed back one step per update. States further away follow later, after about 300--500 episodes. After about 700 episodes the values no longer change. The best action of each state is already in front after about 300--400 episodes, long before the values have converged. The complete Q-table after 50, 200, 500 and 2000 episodes is shown in Fig.~\ref{fig:qtable} in the appendix.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{task2b_q_over_time_base.png}
+\caption{Task 2b: Q-values of the four actions over the episodes (baseline, seed 0) for the states along run 1 on the robot. Thick: greedy action after training.}
+\label{fig:qovertime}
+\end{figure*}
+
 Fig.~\ref{fig:qpolicy} shows the learned policy. From every reachable cell the policy turns towards the goal and drives around the table on the shortest way.
 
 \begin{figure*}[t]
@@ -482,6 +491,14 @@ Videos: \todo{link to videos}
 
 % ------------------------------------------------------------
 \appendices
+\section{Q-Table of Task 2b}
+\begin{figure*}[p]
+\centering
+\includegraphics[height=0.9\textheight]{task2b_qtable_base.png}
+\caption{Task 2b: complete Q-table of the baseline (seed 0) after 50, 200, 500 and 2000 episodes. Rows: states (cell, heading), columns: actions. Bold: greedy action. The values for all saved episodes are in \texttt{mp2/data/task2b/qtable\_base\_seed0.csv}.}
+\label{fig:qtable}
+\end{figure*}
+
 \section{Declaration of AI Usage (DUIA)}
 \todo{fill in the DUIA form. Notes: Claude (Anthropic) wrote the code of the five RRT functions (Task 1b) and the extensions at our request, and we read and checked it. Claude also helped with scripts, launch files, the analysis, the code of Task 2, this report and wording. List the tools, prompts and parts of the work as the DUIA requires.}
 
