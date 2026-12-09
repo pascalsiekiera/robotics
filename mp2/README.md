@@ -367,8 +367,8 @@ real robot (no global planner).
   at most 50 actions per episode.
 - **Variants** (2000 episodes, 5 seeds each, random start cell and heading):
   `base` alpha 0.1, gamma 0.9, epsilon 1.0 -> 0.05; `gamma0.5`; `eps0.1` (constant epsilon 0.1).
-- **Marker**: a paper marker in the cell of waypoint 3; one robot run starts there. It does not
-  affect learning (our interpretation of the assignment).
+- **Waypoint 3**: the assignment suggests a marker in its cell; not used (the robot gets its cell
+  from AMCL). Its cell is the start cell of one robot run and is drawn for orientation.
 
 ### Training (no ROS, ~15 s)
 
@@ -398,7 +398,7 @@ step. Every motion is "move, stop, measure" (rotate 0.3 rad/s / drive 0.12 m/s f
 measured error needs, stop, wait 2 s, measure again; tolerance 0.06 rad / 0.25 m): in the lab the
 robot reacted to /cmd_vel only 1-1.5 s late (Wi-Fi), a continuous P-controller swung back and forth.
 It stops at the goal cell, after 50 actions, or when at least 3 laser beams in front measure less
-than 0.35 m. RViz shows the grid, the goal/marker cells and the route the policy predicts (`/waypoints`).
+than 0.35 m. RViz shows the grid, the goal cell, the cell of waypoint 3 and the route the policy predicts (`/waypoints`).
 Test without robot: `--fake --fake-delay 1.5`.
 
 Figure of the runs (Humble, from the bags):
@@ -411,7 +411,7 @@ python3 mp2/scripts/plot_q_runs.py ~/mp2_bags/q_start1c:mp2/data/task2b/policy_s
 ```
 
 Start poses (`robot_starts` in the config, drawn in `figures/task2b_grid.png`): cell (4,2) =
-waypoint 3 with the marker, facing north; cell (3,3), facing west; cell (3,0), facing north.
+waypoint 3, facing north; cell (3,3), facing west; cell (3,0), facing north.
 Placing: start `q_policy_robot.py` first (the grid appears in RViz), put the robot anywhere in the
 start cell, set "2D Pose Estimate", check in RViz that the robot is in the start cell, press Enter.
 The exact position in the cell does not matter: the first forward drives to a cell centre.

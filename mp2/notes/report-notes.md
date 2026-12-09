@@ -367,13 +367,133 @@ Decisions taken on 2026-11-24.
 
 ---
 
-## 4. Task 2b – Q-learning (postponed)
+## 4. Task 2b – Q-learning
 
-Decisions still to take: where the agent learns (Python grid world from the map vs. real robot),
-grid size (4×4 or 5×5) and states (cell + heading), meaning of the actions, rewards, role of the
-marker at waypoint 3 (unclear in the assignment: the goal is waypoint 4 → ask the professor),
-localisation on the robot (AMCL vs. odometry), number of episodes, learning rate / discount /
-exploration.
+Decisions (taken together, 2026-11-30):
+
+- **Where it learns:** in a Python grid world built from the MP1 map (the assignment says
+  "simulate episodes"); the real robot only executes the learned greedy policy. Learning on the
+  robot would need hundreds of episodes of 1–3 min.
+- **Grid:** 5×5, cells 1.58 m (suggested in the assignment), state = cell + heading (E/N/W/S),
+  100 states. Origin (−1.8, −1.55) instead of the room corner: otherwise the centre of the goal
+  cell (cell of waypoint 4) lies in the table. Goal cell centre (0.57, 0.82), 0.58 m from WP4.
+  Cell blocked if an occupied map cell is within 0.25 m of its centre; forward only if the segment
+  between both centres keeps 0.20 m. 18 of 25 cells reachable (the free niche cell at the bottom
+  right has no free segment to its neighbours).
+- **Actions:** forward (to the centre of the next cell), turn left, turn right (90°), stay.
+- **Rewards:** goal +100 (end of episode), every action −1 (also stay → shortest way), forward
+  into a blocked cell −10 and no move; max. 50 actions per episode.
+- **Q-learning:** Q starts at 0, ε-greedy with linear decay, random start cell + heading.
+  Variants (5 seeds each, 2000 episodes): base α 0.1, γ 0.9, ε 1.0→0.05; γ 0.5; constant ε 0.1.
+- **Marker at waypoint 3:** planned as a paper marker in the WP3 cell; in the lab no marker was
+  laid out (decision changed 2026-12-09). The assignment is contradictory (goal = waypoint 4,
+  marker at waypoint 3). A marker would let the robot recognise a cell with a sensor; our agent
+  gets its cell from AMCL, so it does not need one. The WP3 cell is only the start cell of start1
+  and is drawn in the figures for orientation.
+- **Robot:** P-controller on TF map→base_footprint (AMCL + odometry): turn to the compass heading,
+  forward straight to the next cell centre; laser stop < 0.25 m in front. lab.launch.py
+  nav2:=false (map_server + AMCL + RViz only, no planner). 3 start poses, one run each, rosbag,
+  RViz video from the bag as in 2a.
+- **Metrics:** mean max_a Q over all states per episode (Q progress), actions per episode,
+  share of start states from which the greedy policy reaches the goal / with the minimum number of
+  actions (BFS); on the robot: actions, time, measured cell = model cell after each action.
+
+Results in simulation (qlearning_grid.py):
+
+| variant | final mean max Q | greedy reaches goal | optimal | optimal ≥ 95 % from episode |
+|---|---|---|---|---|
+| base | 56.8 | 100 % | 100 % | 210 |
+| γ 0.5 | 13.2 | 100 % | 100 % | 300 |
+| ε 0.1 | 54.8 | 100 % | 95 % | – |
+
+- γ 0.5: Q values much smaller (100·0.5^k decays fast), but the order of the actions stays the
+  same → same optimal policy. With step cost −1 a small γ does not hurt in this small grid.
+- ε 0.1: short episodes from the start (mostly greedy), but less exploration → Q converges more
+  slowly and some states keep a suboptimal (but successful) action.
+
+### 4.1 Lab session 2026-12-09 (robot 15, laptop over Wi-Fi)
+
+Changes made in the lab (all in `scripts/q_policy_robot.py`):
+
+1. **Controller: continuous P-controller → "move, stop, measure".** First run (bag q_start1):
+   the robot reacted to /cmd_vel only 1–1.5 s after it was sent (Wi-Fi; /odom from the robot
+   arrived at ~20 Hz with ~0.1 s delay, so the delay is on the command side). The P-controller
+   (ω = 1.5·error, max 0.6 rad/s) overshot by up to ±1 rad and swung back and forth; the first
+   forward covered 0.7 m in 25 s → timeout. New: measure the error while standing, rotate
+   (0.3 rad/s) or drive (0.12 m/s) for the time this error needs, stop, wait 2 s, measure again
+   (≤ 4 corrections). Tested before in the fake mode with an artificial delay of 1.5 s.
+2. **Position tolerance 0.10 → 0.25 m.** Run q_start1b: the robot reached the target cell 12 cm
+   from its centre and then turned on the spot several times for corrections of a few cm. The
+   state only needs the cell (1.58 m).
+3. **Laser stop on the 3rd smallest range (≥ 3 beams), 0.35 m instead of 0.25 m.** Run
+   q_start1b stopped on a single spurious reading of 0.13 m (LDS-01 near range_min; 1.2 m free
+   before and after). 0.35 m because the robot still rolls ~0.15 m after the stop (delay).
+4. Grid markers published transient local (RViz/rosbag had requested an incompatible QoS).
+
+Attempts that were not used: start1 (timeout, old controller; laser stop on the spurious reading),
+start2 twice (09:21: placed in cell (2,3) instead of (3,3), laser stop at the left wall; 09:27:
+drifted ~0.6 m to the right during a forward and stopped at the corner of the niche).
+
+### 4.2 Results on the robot (scripts/plot_q_runs.py, figures/task2b_robot_runs.png)
+
+| run | start state | actions (minimum) | time | result | deviation from policy route mean / max |
+|---|---|---|---|---|---|
+| start1 (WP3 cell) | (4,2) N | 7 (7) | 183 s | goal | 23 / 60 cm |
+| start2 | (3,3) W | 6 (6) | 106 s | goal cell reached, laser stop at the end | 14 / 40 cm |
+| start3 | (3,0) N | 4 (4) | 99 s | goal | 19 / 44 cm |
+
+- All three runs reach the goal cell with the minimum number of actions; after every action the
+  measured cell equals the cell of the grid model.
+- start2: the last forward ended with a laser stop already inside the goal cell (0.60, 0.79), 4 cm
+  from its centre (obstacle ahead within 0.35 m) → counted as reached.
+- Deviation: distance of the estimated path (AMCL) to the polyline of the visited cell centres.
+  Larger values come from the corrections, not from the straight drives (≈ 5–15 cm): the timed
+  rotations sometimes ended 20–40° off, most likely because the Wi-Fi delay varies; then the
+  robot drove diagonally and corrected (start1, last action: 86 s, loop in the goal cell;
+  start3, first action: overshoot of ~0.3 m and drive back).
+- Time: 99–183 s per run, mostly waiting (2 s after every motion) and corrections.
+
+Bags (laptop, ~/mp2_bags) and logs (data/task2b) – the failed attempts are kept on purpose, they
+show what went wrong and why the controller was changed:
+
+| bag | log | what happened | change afterwards |
+|---|---|---|---|
+| q_start1 | policy_start1_…085703 | P-controller swings ±1 rad, 0.7 m in 25 s → timeout | 1. move-stop-measure |
+| q_start1b | policy_start1_…090837 | 3 actions ok; corrections of a few cm, laser stop on one 0.13 m reading | 2. + 3. |
+| q_start1c | policy_start1_…091745 | **used**: goal, 7 actions | – |
+| q_start2 | policy_start2_…092117 | started in cell (2,3) instead of (3,3), laser stop at the left wall | – (placement) |
+| q_start2b | policy_start2_…092730 | drifted ~0.6 m to the right during a forward, laser stop at the niche corner | – |
+| q_start2c | policy_start2_…093223 | **used**: goal cell, 6 actions | – |
+| q_start3 | policy_start3_…093641 | **used**: goal, 4 actions | – |
+
+(policy_start1_…085409 / …085555: Ctrl+C at the prompt, no run.)
+
+Figures of the failed attempts: figures/task2b_robot_failed.png (path of every attempt with what
+went wrong), figures/task2b_robot_failed_delay.png (attempt 1, action 2: commanded vs. measured
+angular velocity, the robot follows 1–1.5 s late and the P-controller swings ±0.6 rad/s).
+
+### 4.3 Q-values used on the robot
+
+Q-table `data/task2b/q_base.npz`: baseline (α 0.1, γ 0.9, ε 1.0→0.05, 2000 episodes), seed 0.
+Q(s, ·) = (forward, left, right, stay) of the states of run start1:
+
+| step | state | forward | left | right | stay | action |
+|---|---|---|---|---|---|---|
+| 1 | (4,2) N | 26.8 | **48.5** | 36.8 | 42.4 | left |
+| 2 | (4,2) W | **55.0** | 42.4 | 42.5 | 48.4 | forward |
+| 3 | (3,2) W | 46.0 | **62.2** | 48.5 | 55.0 | left |
+| 4 | (3,2) S | **70.2** | 55.0 | 55.0 | 62.2 | forward |
+| 5 | (3,1) S | 54.7 | 62.2 | **79.1** | 70.2 | right |
+| 6 | (3,1) W | **89.0** | 70.2 | 70.2 | 79.1 | forward |
+| 7 | (2,1) W | **100.0** | 79.1 | 79.1 | 89.0 | forward |
+
+The best values are the optimal ones: 100 for the action into the goal, then −1 + 0.9·100 = 89,
+−1 + 0.9·89 = 79.1, 70.2, 62.2, 55.0, 48.5 (one step further each). "stay" is always one step
+worse than the best action (same state again, −1). runs start2 and start3 use the same states from
+(3,2) S on.
+
+Videos: videos/task2b_robot_start{1,2,3}_rviz.mp4 (RViz replay from the bags, record_lab_replay.sh
+with the policy log; grid and policy route from the bag's /waypoints).
 
 ---
 

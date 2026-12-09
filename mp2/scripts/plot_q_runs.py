@@ -11,6 +11,10 @@ For every run (rosbag + JSON log of q_policy_robot.py):
 Table: actions, minimum number of actions from the start state (breadth-first search on the grid
 world), time, result, cell at the end.
 
+A run can carry a note as 4th field (bag:log:name:note), shown in the title (failed attempts).
+--delay BAG:LOG:STEP: second figure with commanded and measured angular velocity (/cmd_vel,
+/odom twist) during one action, to show the delay of the commands over Wi-Fi.
+
 Runs in Humble (rosbag2_py). Example:
     python3 plot_q_runs.py ~/mp2_bags/q_start1c:data/task2b/policy_start1_20261209_091745.json:start1 \\
         ~/mp2_bags/q_start2c:data/task2b/policy_start2_20261209_093223.json:start2 \\
@@ -45,9 +49,46 @@ def distance_to_polyline(points, line):
     return d
 
 
+def plot_delay(bag_dir, log_file, step, path):
+    """Commanded (/cmd_vel) and measured (/odom) angular velocity during one action."""
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+    with open(log_file) as f:
+        st = json.load(f)['steps'][int(step) - 1]
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=os.path.expanduser(bag_dir), storage_id='sqlite3'),
+                rosbag2_py.ConverterOptions('cdr', 'cdr'))
+    types = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types()}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=['/cmd_vel', '/odom']))
+    cmd, odom = [], []
+    while reader.has_next():
+        topic, raw, t = reader.read_next()
+        t = t * 1e-9 - st['t_start']
+        if -2 < t < st['t_end'] - st['t_start'] + 1:
+            m = deserialize_message(raw, types[topic])
+            if topic == '/cmd_vel':
+                cmd.append((t, m.angular.z, m.linear.x))
+            else:
+                odom.append((t, m.twist.twist.angular.z, m.twist.twist.linear.x))
+    cmd, odom = np.array(cmd), np.array(odom)
+    fig, ax = plt.subplots(figsize=(10, 3.6))
+    ax.step(cmd[:, 0], cmd[:, 1], where='post', color='tab:red', label='commanded (/cmd_vel)')
+    ax.plot(odom[:, 0], odom[:, 1], color='tab:blue', label='measured (/odom, received)')
+    ax.set(xlabel=f'time since the start of action {step} ({st["action"]}) [s]',
+           ylabel='angular velocity [rad/s]',
+           title='first controller (continuous P-controller): the robot follows the command 1-1.5 s late')
+    ax.legend(loc='upper right', fontsize=8)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    print(f'saved {path}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('runs', nargs='+', help='bag:log:name')
+    p.add_argument('runs', nargs='+', help='bag:log:name[:note]')
+    p.add_argument('--delay', help='bag:log:step -> <out>_delay.png')
     p.add_argument('--config', default=os.path.join(MP2, 'config', 'qlearning.yaml'))
     p.add_argument('--out', default=os.path.join(MP2, 'figures', 'task2b_robot_runs.png'))
     args = p.parse_args()
@@ -58,7 +99,7 @@ def main():
     axes = np.atleast_1d(axes)
     rows = []
     for ax, run in zip(axes, args.runs):
-        bag_dir, log_file, name = run.split(':')
+        bag_dir, log_file, name, *note = run.split(':')
         with open(log_file) as f:
             log = json.load(f)
         steps = log['steps']
@@ -86,13 +127,19 @@ def main():
         dx, dy = DIRS[start[2]]
         ax.arrow(sx - 0.25 * dx, sy - 0.25 * dy, 0.4 * dx, 0.4 * dy, width=0.07, color='tab:red')
         ax.plot(xy[-1, 0], xy[-1, 1], 'X', color='k', ms=9, label='end')
-        ax.set_title(f'{name}: {len(steps)} actions ({world.min_dist[start]} minimum), '
+        if note:
+            ax.set_title(f'{name}: {note[0]}\n{len(steps)} actions, result: {log["result"]}, '
+                         f'end in cell {end_cell}', fontsize=10)
+            continue
+        ax.set_title(f'{name}: {len(steps)} actions (shortest possible: {world.min_dist[start]}), '
                      f'{steps[-1]["t_end"] - steps[0]["t_start"]:.0f} s\n'
                      f'deviation mean {100 * dev.mean():.0f} cm, max {100 * dev.max():.0f} cm')
     axes[0].legend(loc='lower left', fontsize=7)
     fig.tight_layout()
     fig.savefig(args.out, dpi=130)
     print(f'saved {args.out}')
+    if args.delay:
+        plot_delay(*args.delay.split(':'), args.out.replace('.png', '_delay.png'))
     print(f'{"run":8s} {"start":12s} {"actions":>7s} {"min":>4s} {"time s":>7s} {"result":12s} '
           f'{"end cell":9s} {"goal":5s} {"dev mean":>8s} {"dev max":>8s}')
     for name, start, n, nmin, dur, result, end, reached, dmean, dmax in rows:

@@ -24,7 +24,7 @@ Safety: forward stops and the run ends if the laser sees something closer than 0
 after the stop.
 
 RViz (config/mp2.rviz): topic /waypoints shows the grid, blocked/unreachable cells (grey), the
-goal cell (green), the marker cell (orange) and the route the greedy policy predicts from the
+goal cell (green), the cell of waypoint 3 (orange) and the route the greedy policy predicts from the
 current state (red); mp2/driven_estimated the driven path (green).
 
 Log (JSON in --out): per action time, state, Q-values, action, reward, cell measured after the

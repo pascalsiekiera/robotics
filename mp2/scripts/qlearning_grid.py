@@ -200,7 +200,7 @@ def draw_map(ax, world):
         for j in range(n):
             if (i, j) not in world.reachable:
                 ax.add_patch(plt.Rectangle((ox + i * c, oy + j * c), c, c, color='k', alpha=0.25))
-    for cell, color, label in ((world.goal, 'tab:green', 'goal (WP4)'), (world.marker, 'tab:orange', 'marker (WP3)')):
+    for cell, color, label in ((world.goal, 'tab:green', 'goal (WP4)'), (world.marker, 'tab:orange', 'cell of WP3')):
         ax.add_patch(plt.Rectangle((ox + cell[0] * c, oy + cell[1] * c), c, c, fill=False,
                                    ec=color, lw=2.5, label=label))
     ax.set_xlim(ox - 0.1, ox + n * c + 0.1)
@@ -299,7 +299,7 @@ def main():
     world = GridWorld(cfg)
     min_dist = world.min_dist
     reachable = world.reachable - {world.goal}
-    print('grid (row 0 at the bottom; G goal, M marker, # blocked, x free but not reachable):')
+    print('grid (row 0 at the bottom; G goal, M cell of waypoint 3, # blocked, x free but not reachable):')
     for j in reversed(range(world.n)):
         print('  ' + ''.join('G' if (i, j) == world.goal else 'M' if (i, j) == world.marker
                              else '.' if (i, j) in reachable else 'x' if world.free[i, j] else '#'

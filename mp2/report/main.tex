@@ -347,19 +347,28 @@ Q(s,a) \leftarrow Q(s,a) + \alpha\left[r + \gamma \max_{a'} Q(s',a') - Q(s,a)\ri
 \end{equation}
 without the max term when the goal is reached. Actions are chosen $\varepsilon$-greedy.
 
-\emph{Execution on the robot.} The learned policy is executed greedily on the real TurtleBot3, without a global planner. The state is computed from the AMCL pose (cell) and the yaw rounded to the nearest compass heading. A P-controller executes the actions with \texttt{/cmd\_vel}: a turn rotates to the next compass heading, a forward move drives straight to the next cell centre. A laser stop triggers below 0.25\,m in front of the robot.
+\emph{Execution on the robot.} The learned policy is executed greedily on the real TurtleBot3, without a global planner. The state is computed from the AMCL pose (cell) and the yaw rounded to the nearest compass heading. The actions are sent with \texttt{/cmd\_vel}: a turn rotates to the next compass heading, a forward move first turns towards the centre of the next cell and then drives straight to it. Every motion follows the pattern ``move, stop, measure'': the error is measured while the robot stands, the robot rotates (0.3\,rad/s) or drives (0.12\,m/s) for the time this error needs, stops, waits 2\,s, and measures again (at most 4 corrections, tolerance 0.06\,rad and 0.25\,m). A laser stop ends the run if at least 3 beams in front ($\pm25^\circ$) measure less than 0.35\,m.
+
+\emph{Changes in the lab.} Our first version used a continuous P-controller on the pose. In the lab the robot reacted to a velocity command only 1--1.5\,s after it was sent over Wi-Fi. The controller then overshot by up to 1\,rad and swung back and forth, and the first forward move covered 0.7\,m in 25\,s (Fig.~\ref{fig:qdelay}). The ``move, stop, measure'' pattern does not depend on this delay.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{task2b_robot_failed_delay.png}
+\caption{Task 2b: first controller in the lab, during a forward move. The robot follows the commanded angular velocity 1--1.5\,s late, so the P-controller swings back and forth.}
+\label{fig:qdelay}
+\end{figure} Two smaller changes followed: the position tolerance was raised from 0.10 to 0.25\,m, because the robot turned on the spot to correct a few centimetres, while the state only needs the cell; and the laser stop now needs 3 beams, because a single spurious reading of 0.13\,m had stopped a run.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{task2b_grid.png}
-\caption{Task 2b: grid on the MP1 map. Grey: blocked or not reachable cells. Green: goal cell (waypoint 4). Orange: cell of waypoint 3 with the paper marker. Red: start poses on the real robot.}
+\caption{Task 2b: grid on the MP1 map. Grey: blocked or not reachable cells. Green: goal cell (waypoint 4). Orange: cell of waypoint 3. Red: start poses on the real robot.}
 \label{fig:qgrid}
 \end{figure}
 
 \subsection{Experimental Setup and Evaluation}
 \emph{Learning.} Every episode starts in a random reachable cell (not the goal) with a random heading. The baseline uses $\alpha=0.1$, $\gamma=0.9$ and $\varepsilon$ decreasing linearly from 1.0 to 0.05 over 2000 episodes. Two variants change one parameter each: $\gamma=0.5$, and a constant $\varepsilon=0.1$. Every configuration is trained with 5 random seeds; the curves show the mean.
 
-\emph{Real robot.} The baseline policy is executed from 3 start poses (Fig.~\ref{fig:qgrid}). Start 1 is in the cell of waypoint 3, which is marked physically with a paper marker. The marker is our interpretation of the assignment. It does not affect the learning.
+\emph{Real robot.} The baseline policy (seed 0) is executed from 3 start poses (Fig.~\ref{fig:qgrid}). Start 1 is in the cell of waypoint 3. The assignment suggests marking this cell with a marker, while the goal is waypoint 4. A marker would let the robot recognise a cell with a sensor. Our agent gets its cell from the AMCL pose, so we did not use a marker.
 
 \emph{Evaluation.} We use three measures in simulation. The mean of $\max_a Q(s,a)$ over all states shows the progress of the Q-function. The number of actions per episode shows how fast the agent reaches the goal while it learns. After every 10 episodes, the greedy policy is run from all 68 start states; we count how often it reaches the goal and how often it does so with the minimum number of actions (from a breadth-first search on the grid). On the robot we report the number of actions, the time, and whether the measured cell after each action matches the model.
 
@@ -399,13 +408,58 @@ With $\gamma=0.5$ the Q-values are much smaller (13.2 against 56.8), because the
 
 With a constant $\varepsilon=0.1$ the agent acts mostly greedily from the start. The episodes are short after about 200 episodes, but the agent explores less. The Q-values converge more slowly, and in 5\,\% of the start states the policy keeps a longer, but still successful, way.
 
+The learned Q-values match the optimal values of this reward function. For the action that enters the goal $Q=100$, one action earlier $-1+0.9\cdot100=89$, then 79.1, 70.2, 62.2 and so on (Table~\ref{tab:qvalues}). ``Stay'' is always one step worse than the best action, because it costs $-1$ and leads to the same state.
+
+\begin{table}[t]
+\centering
+\caption{Task 2b: Q-values of the baseline policy (seed 0) along run 1 on the robot. Bold: greedy action.}
+\label{tab:qvalues}
+\begin{tabular}{lcccc}
+\toprule
+State & forward & left & right & stay \\
+\midrule
+(4,2) N & 26.8 & \textbf{48.5} & 36.8 & 42.4 \\
+(4,2) W & \textbf{55.0} & 42.4 & 42.5 & 48.4 \\
+(3,2) W & 46.0 & \textbf{62.2} & 48.5 & 55.0 \\
+(3,2) S & \textbf{70.2} & 55.0 & 55.0 & 62.2 \\
+(3,1) S & 54.7 & 62.2 & \textbf{79.1} & 70.2 \\
+(3,1) W & \textbf{89.0} & 70.2 & 70.2 & 79.1 \\
+(2,1) W & \textbf{100.0} & 79.1 & 79.1 & 89.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 Fig.~\ref{fig:qpolicy} shows the learned policy. From every reachable cell the policy turns towards the goal and drives around the table on the shortest way.
 
-\todo{results of the 3 runs on the real robot (actions, time, measured vs.\ model cell), RViz screenshot or video}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{task2b_robot_runs.png}
+\caption{Task 2b: runs of the baseline policy on the real robot. Red dashed: cell centres visited by the policy (the route of the policy). Green: estimated path (AMCL). Red arrow: start pose and heading.}
+\label{fig:qrobot}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Task 2b: runs on the real robot. Shortest: smallest possible number of actions from the start state (breadth-first search on the grid). Deviation: distance of the estimated path to the route of the policy.}
+\label{tab:qrobot}
+\begin{tabular}{lcccc}
+\toprule
+Run & Start & Actions (shortest) & Time & Dev.\ mean/max \\
+\midrule
+1 (WP3 cell) & (4,2) N & 7 (7) & 183\,s & 23 / 60\,cm \\
+2 & (3,3) W & 6 (6) & 106\,s & 14 / 40\,cm \\
+3 & (3,0) N & 4 (4) & 99\,s & 19 / 44\,cm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:qrobot} and Table~\ref{tab:qrobot} show the three runs on the real robot. All three reach the goal cell with the minimum number of actions, and after every action the measured cell is the cell predicted by the grid model. In run 2 the last forward move ended with a laser stop, but already inside the goal cell, 4\,cm from its centre. The straight drives stay within about 5--15\,cm of the route. The larger deviations come from the corrections: some timed rotations ended 20--40$^\circ$ off, most likely because the Wi-Fi delay varies, and the robot then drove diagonally and corrected. The last action of run 1 took 86\,s for this reason. A run takes 99--183\,s, mostly because of the 2\,s waits after every motion and the corrections. The coarse grid makes this robust: an error of 20--40\,cm does not change the cell. Before these three runs, four attempts failed: two with the first controller, one started from the wrong cell, and one drifted 0.6\,m to the side during a forward move and stopped at the corner of the niche.
+
+\todo{video link of the robot runs}
 
 % ------------------------------------------------------------
 \section{Conclusions}
-\emph{Work done.} We compared Dijkstra and A* in simulation and found the same paths with similar planning times, with the costmap parameters trading length against clearance. We drove Dijkstra with DWB and TEB: both follow the plan within a few centimetres, TEB closer than DWB but with one detour caused by its homotopy class planning. We implemented RRT as a Nav2 plugin with goal bias and smoothing. Compared with Dijkstra, plain RRT fails in 14--22\,\% of the plans, gives longer paths and keeps less clearance (0.17--0.21\,m against 0.32--0.35\,m), and needs more replans in simulation. On the real robot, RRT was slower than Dijkstra (153.6\,s against 93.9\,s), and one leg needed 18 replans. In Task 2b a tabular Q-learning agent learned an optimal policy to the cell of waypoint 4 in a grid world built from the map within about 200 episodes. \todo{robot result}
+\emph{Work done.} We compared Dijkstra and A* in simulation and found the same paths with similar planning times, with the costmap parameters trading length against clearance. We drove Dijkstra with DWB and TEB: both follow the plan within a few centimetres, TEB closer than DWB but with one detour caused by its homotopy class planning. We implemented RRT as a Nav2 plugin with goal bias and smoothing. Compared with Dijkstra, plain RRT fails in 14--22\,\% of the plans, gives longer paths and keeps less clearance (0.17--0.21\,m against 0.32--0.35\,m), and needs more replans in simulation. On the real robot, RRT was slower than Dijkstra (153.6\,s against 93.9\,s), and one leg needed 18 replans. In Task 2b a tabular Q-learning agent learned an optimal policy to the cell of waypoint 4 in a grid world built from the map within about 200 episodes. On the real robot the learned policy reached the goal from three start poses with the minimum number of actions. A simple ``move, stop, measure'' execution was needed because of the Wi-Fi delay of the velocity commands.
 
 \emph{Concepts learned.} The default planner returns the cheapest path under the cost of the costmap, while RRT returns any free path. A sampling-based planner needs a good sampling range and a clearance rule. Evaluating a random planner needs many plans and a fixed seed. A simulation with the same parameters does not transfer directly to the real robot: Wi-Fi delay, the robot radius and unknown cells in the map changed the results.
 

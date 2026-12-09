@@ -12,7 +12,8 @@
   AMCL pose.
 - mp2/driven_estimated: the AMCL poses since the start as nav_msgs/Path (green in mp2.rviz),
   transient local, like waypoint_nav.py does on the robot.
-- /waypoints: the waypoints as markers (MarkerArray display of mp2.rviz), sent once a second.
+- /waypoints: the waypoints as markers (MarkerArray display of mp2.rviz), sent once a second;
+  not with --waypoints none (Task 2b: the bag's own /waypoints, grid and policy route, is played).
 - --clock-file: for every /clock message of the bag player the offset wall time - bag time is
   measured; "<median offset> <last bag time>" is written to this file twice a second, so the
   recording script can convert bag times (waypoint log) to wall times (video) and knows when the
@@ -89,10 +90,11 @@ class ReplayHelpers(Node):
         self.create_subscription(Odometry, 'odom', self.on_odom, 100)
         self.create_timer(0.05, self.send_map_odom)
 
-        self.pub_wp = self.create_publisher(MarkerArray, 'waypoints', 5)
-        with open(args.waypoints) as f:
-            self.markers = self.waypoint_markers(yaml.safe_load(f)['waypoints'])
-        self.create_timer(1.0, lambda: self.pub_wp.publish(self.markers))
+        if args.waypoints != 'none':
+            self.pub_wp = self.create_publisher(MarkerArray, 'waypoints', 5)
+            with open(args.waypoints) as f:
+                self.markers = self.waypoint_markers(yaml.safe_load(f)['waypoints'])
+            self.create_timer(1.0, lambda: self.pub_wp.publish(self.markers))
 
         self.clock_file = args.clock_file
         self.offsets = []
@@ -194,7 +196,8 @@ class ReplayHelpers(Node):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--bag', required=True, help='rosbag directory (for /tf_static)')
-    parser.add_argument('--waypoints', default=os.path.join(MP2, 'config', 'waypoints_lsdc3.yaml'))
+    parser.add_argument('--waypoints', default=os.path.join(MP2, 'config', 'waypoints_lsdc3.yaml'),
+                        help='waypoint file, or none')
     parser.add_argument('--clock-file', default='', help='file for "<wall-bag offset> <bag time>"')
     args, _ = parser.parse_known_args()
     rclpy.init()

@@ -6,7 +6,11 @@
 # after the last one, records the RViz window with ffmpeg, then crops the 3D view, speeds it up
 # 2x and adds title, legend and a label per leg ("leg to waypoint k (result, duration)").
 # Output: mp2/videos/task2a_<name>_rviz.mp4
-# Usage: bash mp2/scripts/record_lab_replay.sh <bag dir> <waypoint log .json> <name> "<title>"
+# Task 2b: with a log of q_policy_robot.py (key "steps") instead of a waypoint log, the bag's own
+# /waypoints (grid, goal cell / cell of waypoint 3, route predicted by the policy) is played instead of the
+# waypoint markers, one label per action ("action k: forward, cell -> cell"), output
+# mp2/videos/task2b_<name>_rviz.mp4, default view on the whole grid.
+# Usage: bash mp2/scripts/record_lab_replay.sh <bag dir> <waypoint or policy log .json> <name> "<title>"
 #     bash mp2/scripts/record_lab_replay.sh ~/mp2_bags/dijkstra_dwb_test \
 #         mp2/data/task2a/waypoints_dijkstra_dwb_test_20261124_121107.json dijkstra_dwb_run1 \
 #         "Task 2a - lab run 1: Dijkstra + DWB"
@@ -41,12 +45,17 @@ if [ "$ROS_DOMAIN_ID" = 11 ] || [ "$ROS_LOCALHOST_ONLY" != 1 ]; then
 fi
 MP2="$(cd "$(dirname "$0")/.." && pwd)"
 MAP="${MAP:-$MP2/../mp1/maps/map_2a_merged.yaml}"
-VIEW="${VIEW:-2.6 2.4 118}"
+KIND=$(python3 -c "import json, sys; print('2b' if 'steps' in json.load(open(sys.argv[1])) else '2a')" "$WP_LOG")
+if [ "$KIND" = 2b ]; then
+  VIEW="${VIEW:-2.15 2.4 100}"; HELPER_WP=none; EXTRA_TOPICS=/waypoints
+else
+  VIEW="${VIEW:-2.6 2.4 118}"; HELPER_WP="$MP2/config/waypoints_lsdc3.yaml"; EXTRA_TOPICS=""
+fi
 CROP="${CROP:-}"
 LEAD="${LEAD:-3}"
 TAIL="${TAIL:-4}"
 FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-OUT="$MP2/videos/task2a_${NAME}_rviz.mp4"
+OUT="$MP2/videos/task${KIND}_${NAME}_rviz.mp4"
 WORK="$(mktemp -d /tmp/mp2_replay_XXXXXX)"
 CFG="$WORK/mp2_replay_${NAME}.rviz"   # unique window title "mp2_replay_<name>.rviz - RViz"
 
@@ -75,7 +84,7 @@ read -r T_FIRST T_LAST BAG_START < <(python3 - "$WP_LOG" "$BAG" <<'EOF'
 import json, sys, rosbag2_py
 log = json.load(open(sys.argv[1]))
 info = rosbag2_py.Info().read_metadata(sys.argv[2], 'sqlite3')
-a = log['attempts']
+a = log.get('attempts') or log['steps']
 print(min(x['t_start'] for x in a), max(x['t_end'] for x in a),
       info.starting_time.nanoseconds * 1e-9)
 EOF
@@ -128,7 +137,7 @@ start map_server ros2 run nav2_map_server map_server --ros-args \
 start rsp ros2 run robot_state_publisher robot_state_publisher --ros-args \
   --params-file "$WORK/rsp.yaml" -r /tf:=/mp2_replay/rsp_tf -r /tf_static:=/mp2_replay/rsp_tf_static
 start helpers python3 "$MP2/scripts/replay_helpers.py" --bag "$BAG" \
-  --waypoints "$MP2/config/waypoints_lsdc3.yaml" --clock-file "$WORK/clock.txt"
+  --waypoints "$HELPER_WP" --clock-file "$WORK/clock.txt"
 for step in configure activate; do
   for _ in $(seq 30); do
     ros2 lifecycle set --no-daemon --spin-time 2 /map_server "$step" 2> /dev/null | grep -q successful && break
@@ -165,7 +174,7 @@ fi
 echo "RViz window $WIN, crop $CROP"
 
 start bag ros2 bag play "$BAG" --clock 50 --start-offset "$OFFSET" --disable-keyboard-controls \
-  --topics /amcl_pose /plan /local_plan /odom /scan /tf /cmd_vel --remap /tf:=/bag_tf
+  --topics /amcl_pose /plan /local_plan /odom /scan /tf /cmd_vel $EXTRA_TOPICS --remap /tf:=/bag_tf
 BAG_PGID=${PGIDS[-1]}
 # record as soon as the bag clock runs (replay_helpers.py writes clock.txt)
 for _ in $(seq 100); do [ -f "$WORK/clock.txt" ] && break; sleep 0.1; done
@@ -190,7 +199,7 @@ python3 - "$WP_LOG" "$CLOCK_OFFSET" "$T0" "$TITLE" "$FONT" "$CROP" > "$WORK/filt
 import json, sys
 log, offset, t0, title, font, crop = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), *sys.argv[4:7]
 vt = lambda t_bag: (t_bag + offset - t0) / 2   # video time (2x speed)
-attempts = sorted(json.load(open(log))['attempts'], key=lambda a: a['t_start'])
+log = json.load(open(log))
 
 def esc(s):  # drawtext text inside single quotes: escape ' : , \ %
     return (s.replace('\\', '\\\\').replace("'", "\\'").replace(':', '\\:').replace(',', '\\,')
@@ -202,20 +211,38 @@ def text(s, x, y, size, color='white', enable=None):
 
 f = [f'crop={crop}', 'setpts=0.5*PTS',
      'drawbox=x=0:y=0:w=iw:h=84:color=black@0.6:t=fill',
-     text(title, 12, 8, 20),
-     text('red: global plan   green: estimated path (AMCL)   blue: local plan   (2x speed)', 12, 34, 15),
-     text('yellow dots: laser scan   orange: waypoints', 'w-tw-12', 60, 15)]
-for i, a in enumerate(attempts):
-    t_next = attempts[i + 1]['t_start'] if i + 1 < len(attempts) else a['t_end'] + 1.0
-    extra = f", attempt {a['attempt']}" if a.get('attempt', 1) != 1 else ''
-    rnd = f"round {a['round']} ({a['planner']}): " if a.get('planner') else ''
-    label = f"{rnd}leg to waypoint {a['waypoint']} ({a['result']}, {a['duration_s']:.1f} s{extra})"
-    color = 'yellow' if a['result'] == 'succeeded' else 'orange'
-    f.append(text(label, 12, 58, 18, color, (vt(a['t_start']), vt(t_next))))
-n_ok = sum(a['result'] == 'succeeded' for a in attempts)
-total = attempts[-1]['t_end'] - attempts[0]['t_start']
-f.append(text(f'round finished: {n_ok}/{len(attempts)} legs succeeded, {total:.1f} s', 12, 58, 18,
-              'white', (vt(attempts[-1]['t_end'] + 1.0), 1e6)))
+     text(title, 12, 8, 20)]
+if 'steps' in log:   # Task 2b: one label per action of the policy
+    heading = 'ENWS'
+    f += [text('red: route predicted by the policy   green: estimated path (AMCL)   (2x speed)', 12, 34, 15),
+          text('grid cells: green goal (WP4), orange cell of WP3, grey blocked   yellow: laser', 'w-tw-12', 60, 15)]
+    steps = log['steps']
+    for i, s in enumerate(steps):
+        t_next = steps[i + 1]['t_start'] if i + 1 < len(steps) else s['t_end'] + 1.0
+        i0, j0, h0 = s['state']
+        i1, j1 = s['measured_next'][:2]
+        label = (f"action {s['step']}: {s['action']}  ({i0},{j0}) {heading[h0]} -> cell ({i1},{j1})"
+                 f"  ({s['outcome']}, {s['t_end'] - s['t_start']:.0f} s)")
+        f.append(text(label, 12, 58, 18, 'yellow' if s['outcome'] == 'ok' else 'orange',
+                      (vt(s['t_start']), vt(t_next))))
+    end = tuple(steps[-1]['measured_next'][:2])
+    f.append(text(f"end: cell {end}, {len(steps)} actions, {steps[-1]['t_end'] - steps[0]['t_start']:.0f} s"
+                  f" ({log['result']})", 12, 58, 18, 'white', (vt(steps[-1]['t_end'] + 1.0), 1e6)))
+else:
+    attempts = sorted(log['attempts'], key=lambda a: a['t_start'])
+    f += [text('red: global plan   green: estimated path (AMCL)   blue: local plan   (2x speed)', 12, 34, 15),
+          text('yellow dots: laser scan   orange: waypoints', 'w-tw-12', 60, 15)]
+    for i, a in enumerate(attempts):
+        t_next = attempts[i + 1]['t_start'] if i + 1 < len(attempts) else a['t_end'] + 1.0
+        extra = f", attempt {a['attempt']}" if a.get('attempt', 1) != 1 else ''
+        rnd = f"round {a['round']} ({a['planner']}): " if a.get('planner') else ''
+        label = f"{rnd}leg to waypoint {a['waypoint']} ({a['result']}, {a['duration_s']:.1f} s{extra})"
+        color = 'yellow' if a['result'] == 'succeeded' else 'orange'
+        f.append(text(label, 12, 58, 18, color, (vt(a['t_start']), vt(t_next))))
+    n_ok = sum(a['result'] == 'succeeded' for a in attempts)
+    total = attempts[-1]['t_end'] - attempts[0]['t_start']
+    f.append(text(f'round finished: {n_ok}/{len(attempts)} legs succeeded, {total:.1f} s', 12, 58, 18,
+                  'white', (vt(attempts[-1]['t_end'] + 1.0), 1e6)))
 print(',\n'.join(f))
 EOF
 
